@@ -106,8 +106,8 @@ export function vaultHealth(): Promise<HealthReport> {
   return invoke("vault_health");
 }
 
-export function vaultChangeMasterPassword(newPassword: string): Promise<void> {
-  return invoke("vault_change_master_password", { newPassword });
+export function vaultChangeMasterPassword(newPassword: string, oldPassword?: string): Promise<void> {
+  return invoke("vault_change_master_password", { newPassword, oldPassword: oldPassword ?? null });
 }
 
 export function vaultCreateRecoveryKey(): Promise<string> {

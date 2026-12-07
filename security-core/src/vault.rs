@@ -369,6 +369,41 @@ impl Vault {
         Self::decrypt_v3(file_bytes, ring)
     }
 
+    /// Strict mode: master password AND this device's hardware secret.
+    pub fn open_strict(file_bytes: &[u8], password: &str, device_id: &str, device_secret: &[u8]) -> Result<Self> {
+        let header = Self::read_header(file_bytes)?;
+        let ring = Keyring::unlock_strict(header, password, device_id, device_secret)?;
+        Self::decrypt_v3(file_bytes, ring)
+    }
+
+    pub fn is_strict(&self) -> bool {
+        self.keyring.as_ref().is_some_and(|k| k.is_strict())
+    }
+
+    pub fn enable_strict(&mut self, password: &str, params: KdfParams, device_id: &str, device_secret: &[u8]) -> Result<()> {
+        self.keyring_mut()?.enable_strict(password, params, device_id, device_secret)
+    }
+
+    pub fn strict_add_device(&mut self, password: &str, device_id: &str, device_secret: &[u8]) -> Result<()> {
+        self.keyring_mut()?.strict_add_device(password, device_id, device_secret)
+    }
+
+    pub fn strict_remove_device(&mut self, password: &str, device_id: &str) -> Result<()> {
+        self.keyring_mut()?.strict_remove_device(password, device_id)
+    }
+
+    pub fn adopt_strict(&mut self, remote: KeyringHeader, password: &str, device_id: &str, device_secret: &[u8]) -> Result<()> {
+        self.keyring_mut()?.adopt_strict(remote, password, device_id, device_secret)
+    }
+
+    pub fn disable_strict(&mut self, password: &str, params: KdfParams) -> Result<()> {
+        self.keyring_mut()?.disable_strict(password, params)
+    }
+
+    pub fn change_strict_password(&mut self, old_password: &str, new_password: &str, params: KdfParams) -> Result<()> {
+        self.keyring_mut()?.change_strict_password(old_password, new_password, params)
+    }
+
     /// Open a v3 vault with a recovery key.
     pub fn open_with_recovery_key(file_bytes: &[u8], recovery_key: &str) -> Result<Self> {
         let (header, _) = parse_v3(file_bytes)?;

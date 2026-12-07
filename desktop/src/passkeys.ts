@@ -56,3 +56,15 @@ export async function addPasskeyInBrowser(s: AccountSession) {
   const { ticket } = await api(s, "POST", "/api/accounts/passkeys/ticket/");
   await invoke("passkey_browser_add", { server: controlPlaneUrl(), ticket, name: "Passkey" });
 }
+
+// ---- strict mode: master password AND this PC's Windows Hello key ----
+
+export interface StrictStatus {
+  strict: boolean;
+  helloAvailable: boolean;
+}
+
+export const strictStatus = (path?: string) => invoke<StrictStatus>("strict_status", { path: path ?? null });
+export const strictEnable = (masterPassword: string) => invoke<void>("strict_enable", { masterPassword });
+export const strictDisable = (masterPassword: string) => invoke<void>("strict_disable", { masterPassword });
+export const vaultUnlockStrict = (path: string, masterPassword: string) => invoke<VaultRecord[]>("vault_unlock_strict", { path, masterPassword });

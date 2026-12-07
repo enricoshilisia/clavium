@@ -99,8 +99,16 @@ class SyncService {
       }
     }
     // Someone changed unlock methods on another device. Never adopt a
-    // header from the server into the local file: this device keeps
-    // opening with what it had.
+    // header from the server into the local file on its own: this device
+    // keeps opening with what it had. The one exception is strict mode,
+    // which the person confirms here with their password (see
+    // AppState.adoptStrictMode), so it is remembered for that.
+    final remoteStrict = ((remote['header'] as Map)['slots'] as List).any((x) => (x as Map)['kind'] == 'strict');
+    final localStrict = (local['slots'] as List).any((x) => (x as Map)['kind'] == 'strict');
+    if (remoteStrict && !localStrict) {
+      await storage.setPref('strict_pending', {'header': remote['header'], 'revision': remote['revision']});
+      return 'Strict mode was turned on from another of your devices. Set up this device under Settings so it needs your master password and fingerprint too.';
+    }
     return 'Your master password or unlock methods were changed on another device. '
         'This device still unlocks the old way until you sign out and restore again.';
   }

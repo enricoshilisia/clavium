@@ -15,10 +15,14 @@ class _UnlockScreenState extends State<UnlockScreen> {
   final pw = TextEditingController();
   bool busy = false;
   bool recovery = false;
+  bool strict = false;
 
   @override
   void initState() {
     super.initState();
+    widget.app.vaultIsStrict().then((v) {
+      if (mounted) setState(() => strict = v);
+    });
     if (widget.app.biometricEnabled) {
       WidgetsBinding.instance.addPostFrameCallback((_) => biometric());
     }
@@ -38,6 +42,9 @@ class _UnlockScreenState extends State<UnlockScreen> {
   Future<void> submit() => _run(() async {
         if (recovery) {
           await widget.app.unlockWithRecoveryKey(pw.text);
+        } else if (strict) {
+          // Strict mode: the password, then this phone's fingerprint.
+          await widget.app.unlockStrict(pw.text);
         } else {
           await widget.app.unlock(pw.text);
         }

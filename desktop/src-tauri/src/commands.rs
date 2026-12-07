@@ -402,16 +402,25 @@ pub fn vault_folders(state: State<AppState>) -> CmdResult<Vec<String>> {
 }
 
 #[tauri::command]
-pub fn vault_change_master_password(state: State<AppState>, new_password: String) -> CmdResult<()> {
+pub fn vault_change_master_password(state: State<AppState>, new_password: String, old_password: Option<String>) -> CmdResult<()> {
     if new_password.chars().count() < 10 {
         return Err("use at least 10 characters".into());
     }
     let mut guard = locked_session(&state)?;
     let session = guard.as_mut().ok_or("no vault is unlocked")?;
-    session
-        .vault
-        .change_master_password(&new_password)
-        .map_err(|e| e.to_string())?;
+    if session.vault.is_strict() {
+        // Strict mode re-encrypts only the password layer and must open it.
+        let old = old_password.ok_or("strict mode is on: also type your current master password")?;
+        session
+            .vault
+            .change_strict_password(&old, &new_password, clavium_security_core::KdfParams::default())
+            .map_err(|e| e.to_string())?;
+    } else {
+        session
+            .vault
+            .change_master_password(&new_password)
+            .map_err(|e| e.to_string())?;
+    }
     reseal(session)
 }
 

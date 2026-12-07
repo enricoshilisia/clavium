@@ -57,6 +57,10 @@ pub fn run() {
             hello::hello_enable,
             hello::hello_disable,
             hello::vault_unlock_hello,
+            hello::strict_status,
+            hello::strict_enable,
+            hello::strict_disable,
+            hello::vault_unlock_strict,
             browser_passkey::passkey_browser_sign_in,
             browser_passkey::passkey_browser_add,
         ])

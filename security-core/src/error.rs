@@ -51,6 +51,21 @@ pub enum VaultError {
     #[error("encrypted item belongs to a different record or vault")]
     ItemMismatch,
 
+    #[error("strict mode needs a recovery key first: with strict mode on, the recovery key is the only way back if every device is lost")]
+    StrictNeedsRecoveryKey,
+
+    #[error("strict mode is on: changing the master password needs the current one")]
+    StrictNeedsOldPassword,
+
+    #[error("strict mode is not on for this vault")]
+    NotStrict,
+
+    #[error("this device is not set up for strict mode; approve it from another of your devices, or use your recovery key")]
+    StrictUnknownDevice,
+
+    #[error("this is the last device that can unlock in strict mode; turn strict mode off instead")]
+    LastStrictDevice,
+
     #[error("this team vault key could not be opened (it was made for another account, team or key version)")]
     TeamKeyInvalid,
 

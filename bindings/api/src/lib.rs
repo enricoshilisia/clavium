@@ -186,6 +186,7 @@ impl Session {
         Ok(json!({
             "record_count": v.record_count(),
             "vault_id": v.keyring().map(|k| k.vault_id().to_string()),
+            "strict": v.is_strict(),
             "saved": self.saved()?,
         }))
     }
@@ -243,6 +244,73 @@ impl Session {
                 self.vault = Some(Vault::open_with_prf(&file, &cred, &out).map_err(|e| e.to_string())?);
                 self.unlocked_summary()
             }
+            // ---- strict mode: master password AND this device's hardware key ----
+            "open_strict" => {
+                let file = b64_arg(a, "file")?;
+                let pw: String = arg(a, "master_password")?;
+                let device: String = arg(a, "device_id")?;
+                let secret = b64_arg(a, "device_secret")?;
+                self.vault = Some(Vault::open_strict(&file, &pw, &device, &secret).map_err(|e| e.to_string())?);
+                self.unlocked_summary()
+            }
+            "strict_enable" => {
+                let pw: String = arg(a, "master_password")?;
+                let device: String = arg(a, "device_id")?;
+                let secret = b64_arg(a, "device_secret")?;
+                let kdf = self.kdf();
+                self.vault_mut()?.enable_strict(&pw, kdf, &device, &secret).map_err(|e| e.to_string())?;
+                Ok(json!({ "saved": self.saved()? }))
+            }
+            "strict_add_device" => {
+                let pw: String = arg(a, "master_password")?;
+                let device: String = arg(a, "device_id")?;
+                let secret = b64_arg(a, "device_secret")?;
+                self.vault_mut()?.strict_add_device(&pw, &device, &secret).map_err(|e| e.to_string())?;
+                Ok(json!({ "saved": self.saved()? }))
+            }
+            "strict_remove_device" => {
+                let pw: String = arg(a, "master_password")?;
+                let device: String = arg(a, "device_id")?;
+                self.vault_mut()?.strict_remove_device(&pw, &device).map_err(|e| e.to_string())?;
+                Ok(json!({ "saved": self.saved()? }))
+            }
+            "strict_disable" => {
+                let pw: String = arg(a, "master_password")?;
+                let kdf = self.kdf();
+                self.vault_mut()?.disable_strict(&pw, kdf).map_err(|e| e.to_string())?;
+                Ok(json!({ "saved": self.saved()? }))
+            }
+            "is_strict" => Ok(json!(self.vault()?.is_strict())),
+            // Strict mode was turned on from another device: adopt its header
+            // (only if it opens with this password) and add this device.
+            "strict_adopt" => {
+                let header: KeyringHeader = arg(a, "header")?;
+                let pw: String = arg(a, "master_password")?;
+                let device: String = arg(a, "device_id")?;
+                let secret = b64_arg(a, "device_secret")?;
+                self.vault_mut()?.adopt_strict(header, &pw, &device, &secret).map_err(|e| e.to_string())?;
+                Ok(json!({ "saved": self.saved()? }))
+            }
+            // Is strict mode on for a vault file / keyring header, before unlocking?
+            "header_is_strict" => {
+                let header: KeyringHeader = match opt_arg::<String>(a, "file")? {
+                    Some(f) => Vault::read_header(&B64.decode(f).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?,
+                    None => arg(a, "header")?,
+                };
+                Ok(json!(header.is_strict()))
+            }
+            // A new device in strict mode: the key arrived by QR approval or
+            // recovery key; add this device so it can unlock next time.
+            "open_from_keyring_strict" => {
+                let header: KeyringHeader = arg(a, "header")?;
+                let pw: String = arg(a, "master_password")?;
+                let device: String = arg(a, "device_id")?;
+                let secret = b64_arg(a, "device_secret")?;
+                let ring = Keyring::unlock_strict(header, &pw, &device, &secret).map_err(|e| e.to_string())?;
+                self.vault = Some(Vault::from_keyring(ring));
+                self.unlocked_summary()
+            }
+
             // A new device: the keyring header came from the server.
             "open_from_keyring" => {
                 let header: KeyringHeader = arg(a, "header")?;
@@ -435,6 +503,11 @@ impl Session {
                     return Err("use at least 10 characters for the master password".into());
                 }
                 let kdf = self.kdf();
+                if self.vault()?.is_strict() {
+                    let old: String = arg(a, "old_password").map_err(|_| "strict mode is on: also give the current master password".to_string())?;
+                    self.vault_mut()?.change_strict_password(&old, &pw, kdf).map_err(|e| e.to_string())?;
+                    return Ok(json!({ "saved": self.saved()? }));
+                }
                 self.vault_mut()?
                     .change_master_password_with_params(&pw, kdf)
                     .map_err(|e| e.to_string())?;
@@ -924,5 +997,25 @@ mod link_tests {
     fn person_key() -> Value {
         let mut s = person();
         call(&mut s, "team_account_key", json!({ "account_id": "m", "stored": null }))["public_key"].clone()
+    }
+
+    #[test]
+    fn strict_mode_through_json() {
+        let mut s = person();
+        let secret = B64.encode([7u8; 32]);
+        assert!(call_err(&mut s, "strict_enable", json!({ "master_password": "a long master password", "device_id": "phone", "device_secret": secret })).contains("recovery key"));
+        call(&mut s, "add_recovery_key", json!({}));
+        let out = call(&mut s, "strict_enable", json!({ "master_password": "a long master password", "device_id": "phone", "device_secret": secret }));
+        let file = out["saved"].as_str().unwrap().to_string();
+        assert_eq!(call(&mut s, "header_is_strict", json!({ "file": file })), json!(true));
+        call(&mut s, "lock", json!({}));
+        assert!(call_err(&mut s, "open", json!({ "file": file, "master_password": "a long master password" })).contains("incorrect"));
+        let summary = call(&mut s, "open_strict", json!({ "file": file, "master_password": "a long master password", "device_id": "phone", "device_secret": secret }));
+        assert_eq!(summary["strict"], true);
+        assert!(call_err(&mut s, "change_master_password", json!({ "new_password": "another long password" })).contains("current master password"));
+        call(&mut s, "change_master_password", json!({ "new_password": "another long password", "old_password": "a long master password" }));
+        let off = call(&mut s, "strict_disable", json!({ "master_password": "another long password" }));
+        call(&mut s, "lock", json!({}));
+        call(&mut s, "open", json!({ "file": off["saved"], "master_password": "another long password" }));
     }
 }

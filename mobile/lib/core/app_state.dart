@@ -849,6 +849,115 @@ class AppState extends ChangeNotifier {
 
   Future<String> _biometricCredentialId() async => 'device:${await storage.clientDeviceId()}';
 
+  // ---------- strict mode: master password AND this phone's hardware key ----------
+
+  /// Strict mode is on for the vault file on this phone.
+  Future<bool> vaultIsStrict() async {
+    try {
+      return Core.call('header_is_strict', {'file': await storage.readVault()}) == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Strict mode was turned on from another device and waits to be set up here.
+  Future<bool> strictSetupPending() async => (await storage.prefs())['strict_pending'] != null;
+
+  /// This phone's hardware-held secret (asks for fingerprint / screen lock),
+  /// created the first time it is needed.
+  Future<String> _deviceSecret(String reason) async {
+    final hw = hardwareKey;
+    if (hw == null || !await hw.available()) {
+      throw CoreException('Strict mode needs a phone with a fingerprint, face or screen lock set up.');
+    }
+    final blob = await storage.secure.read('biometric_hw_blob');
+    if (blob != null) {
+      try {
+        return await hw.open(blob, reason);
+      } on PlatformKeyException catch (e) {
+        if (e.code == 'cancelled') throw CoreException('Cancelled.');
+        if (e.code != 'invalidated') rethrow;
+      }
+    }
+    final r = Random.secure();
+    final secret = base64Encode(List<int>.generate(32, (_) => r.nextInt(256)));
+    try {
+      await storage.secure.write('biometric_hw_blob', await hw.seal(secret, reason));
+    } on PlatformKeyException catch (e) {
+      if (e.code == 'cancelled') throw CoreException('Cancelled.');
+      rethrow;
+    }
+    return secret;
+  }
+
+  /// Unlock in strict mode: master password, then fingerprint.
+  Future<void> unlockStrict(String masterPassword) async {
+    final blob = await storage.secure.read('biometric_hw_blob');
+    if (blob == null || hardwareKey == null) {
+      throw CoreException('This phone is not set up for strict mode. Approve it from another of your devices with the QR code, or use your recovery key.');
+    }
+    final String secret;
+    try {
+      secret = await hardwareKey!.open(blob, 'Unlock your vault');
+    } on PlatformKeyException catch (e) {
+      if (e.code == 'cancelled') throw CoreException('Cancelled.');
+      if (e.code == 'invalidated') {
+        throw CoreException('Fingerprints changed on this phone, so its strict-mode key no longer works. Use your recovery key, or approve this phone from another device.');
+      }
+      rethrow;
+    }
+    _unlockPasswordLength = masterPassword.length;
+    await _persist(await Core.run('open_strict', {
+      'file': await storage.readVault(),
+      'master_password': masterPassword,
+      'device_id': await storage.clientDeviceId(),
+      'device_secret': secret,
+    }));
+    await _afterUnlock();
+  }
+
+  Future<void> enableStrictMode(String masterPassword) async {
+    final secret = await _deviceSecret('Turn on strict mode');
+    await _persist(Core.call('strict_enable', {
+      'master_password': masterPassword,
+      'device_id': await storage.clientDeviceId(),
+      'device_secret': secret,
+    }));
+    // Fingerprint-only unlock is gone: strict needs the password as well.
+    await storage.secure.delete('biometric_slot');
+    await storage.secure.delete('biometric_secret');
+    biometricEnabled = false;
+    notifyListeners();
+    unawaited(syncNow());
+  }
+
+  Future<void> disableStrictMode(String masterPassword) async {
+    await _persist(Core.call('strict_disable', {'master_password': masterPassword}));
+    notifyListeners();
+    unawaited(syncNow());
+  }
+
+  /// Strict mode was turned on elsewhere: join it on this phone.
+  Future<void> adoptStrictMode(String masterPassword) async {
+    final pending = (await storage.prefs())['strict_pending'] as Map?;
+    if (pending == null) return;
+    final secret = await _deviceSecret('Set up strict mode on this phone');
+    await _persist(Core.call('strict_adopt', {
+      'header': pending['header'],
+      'master_password': masterPassword,
+      'device_id': await storage.clientDeviceId(),
+      'device_secret': secret,
+    }));
+    await storage.setPref('keyring_revision', pending['revision']);
+    await storage.setPref('strict_pending', null);
+    await storage.secure.delete('biometric_slot');
+    await storage.secure.delete('biometric_secret');
+    biometricEnabled = false;
+    syncNotice = null;
+    notifyListeners();
+    await syncNow(); // publish this phone in the strict slot
+  }
+
   /// True when biometric unlock uses the phone's secure hardware key.
   Future<bool> biometricIsHardwareBound() async => await storage.secure.read('biometric_hw_blob') != null;
 
@@ -921,13 +1030,13 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> changeMasterPassword(String newPassword) async {
+  Future<void> changeMasterPassword(String newPassword, {String? oldPassword}) async {
     final min = (policy['min_master_password_length'] as int?) ?? 10;
     if (newPassword.length < min) {
       throw CoreException('Your organization requires at least $min characters.');
     }
     _unlockPasswordLength = newPassword.length;
-    await _persist(await Core.run('change_master_password', {'new_password': newPassword}));
+    await _persist(await Core.run('change_master_password', {'new_password': newPassword, 'old_password': ?oldPassword}));
     unawaited(syncNow());
   }
 

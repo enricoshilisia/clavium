@@ -200,6 +200,81 @@ pub fn vault_unlock_hello(state: State<AppState>, path: String) -> Result<Vec<Re
     Ok(records)
 }
 
+// ---------- strict mode: master password AND Windows Hello ----------
+
+fn strict_device_id(vault_id: &str) -> String {
+    format!("windows-hello:{vault_id}")
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StrictStatus {
+    pub strict: bool,
+    pub hello_available: bool,
+}
+
+/// Is the vault (open, or the file at `path`) in strict mode?
+#[tauri::command]
+pub fn strict_status(state: State<AppState>, path: Option<String>) -> StrictStatus {
+    let strict = (|| -> Option<bool> {
+        match state.session.lock().ok()?.as_ref() {
+            Some(s) => Some(s.vault.is_strict()),
+            None => Some(Vault::read_header(&fs::read(PathBuf::from(path?)).ok()?).ok()?.is_strict()),
+        }
+    })()
+    .unwrap_or(false);
+    StrictStatus { strict, hello_available: native::available() }
+}
+
+/// Turn on strict mode for the open vault with Windows Hello as this PC's
+/// key. Needs the master password and an existing recovery key.
+#[tauri::command]
+pub fn strict_enable(state: State<AppState>, master_password: String) -> Result<(), String> {
+    let vault_id = {
+        let guard = state.session.lock().map_err(|_| "busy")?;
+        vault_id_of(guard.as_ref().ok_or("no vault is unlocked")?)?
+    };
+    // Make sure this PC has its Windows Hello key, then get its secret.
+    if native::sign(&vault_id, &challenge(&vault_id)).is_err() {
+        native::create(&vault_id)?;
+    }
+    let secret = secret_from_signature(&native::sign(&vault_id, &challenge(&vault_id))?);
+    let mut guard = state.session.lock().map_err(|_| "busy")?;
+    let session = guard.as_mut().ok_or("no vault is unlocked")?;
+    session
+        .vault
+        .enable_strict(&master_password, clavium_security_core::KdfParams::default(), &strict_device_id(&vault_id), &secret)
+        .map_err(|e| e.to_string())?;
+    crate::commands::reseal_session(session)
+}
+
+#[tauri::command]
+pub fn strict_disable(state: State<AppState>, master_password: String) -> Result<(), String> {
+    let mut guard = state.session.lock().map_err(|_| "busy")?;
+    let session = guard.as_mut().ok_or("no vault is unlocked")?;
+    session
+        .vault
+        .disable_strict(&master_password, clavium_security_core::KdfParams::default())
+        .map_err(|e| e.to_string())?;
+    crate::commands::reseal_session(session)
+}
+
+/// Strict unlock: the master password, then Windows Hello.
+#[tauri::command]
+pub fn vault_unlock_strict(state: State<AppState>, path: String, master_password: String) -> Result<Vec<Record>, String> {
+    let path = PathBuf::from(path);
+    let bytes = fs::read(&path).map_err(|e| format!("could not read vault file: {e}"))?;
+    let vault_id = Vault::read_header(&bytes).map_err(|e| e.to_string())?.vault_id.to_string();
+    let secret = secret_from_signature(&native::sign(&vault_id, &challenge(&vault_id))?);
+    let vault = Vault::open_strict(&bytes, &master_password, &strict_device_id(&vault_id), &secret).map_err(|e| e.to_string())?;
+    let records = vault.list_records();
+    *state.session.lock().map_err(|_| "busy")? = Some(VaultSession { vault, path });
+    if let Ok(mut teams) = state.teams.lock() {
+        teams.lock();
+    }
+    Ok(records)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/api_client.dart';
 import '../core/app_state.dart';
+import '../core/native.dart';
 import 'health_screen.dart';
 import 'link_screens.dart';
 import 'share_screens.dart';
@@ -72,6 +73,7 @@ class SettingsTab extends StatelessWidget {
           if (app.session != null && app.passkeysSupported) _PasskeysSection(app: app),
         const _Header('Security'),
         const _AutofillTile(),
+        _StrictTile(app: app),
           ListTile(
             key: const Key('check-link-tile'),
             leading: const Icon(Icons.travel_explore, color: ClvColors.gold500),
@@ -187,7 +189,7 @@ class SettingsTab extends StatelessWidget {
   }
 
   Future<void> _changePassword(BuildContext context) async {
-    final a = TextEditingController(), b = TextEditingController();
+    final a = TextEditingController(), b = TextEditingController(), old = TextEditingController();
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
@@ -195,6 +197,12 @@ class SettingsTab extends StatelessWidget {
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            TextField(
+              controller: old,
+              obscureText: true,
+              decoration: const InputDecoration(labelText: 'Current password'),
+            ),
+            const SizedBox(height: 8),
             TextField(
               controller: a,
               obscureText: true,
@@ -225,7 +233,7 @@ class SettingsTab extends StatelessWidget {
       return showError(context, 'The two passwords do not match.');
     }
     try {
-      await app.changeMasterPassword(a.text);
+      await app.changeMasterPassword(a.text, oldPassword: old.text);
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Master password changed.')),
@@ -579,5 +587,99 @@ class _PasskeysSectionState extends State<_PasskeysSection> {
         },
       ),
     ]);
+  }
+}
+
+
+Future<String?> _askPassword(BuildContext context, String title, String body) async {
+  final c = TextEditingController();
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (d) => AlertDialog(
+      title: Text(title),
+      content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(body, style: const TextStyle(color: ClvColors.textDim)),
+        const SizedBox(height: 12),
+        TextField(key: const Key('strict-password'), controller: c, obscureText: true, autofocus: true, decoration: const InputDecoration(labelText: 'Master password')),
+      ]),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('Cancel')),
+        FilledButton(onPressed: () => Navigator.pop(d, true), child: const Text('Continue')),
+      ],
+    ),
+  );
+  return ok == true && c.text.isNotEmpty ? c.text : null;
+}
+
+/// Strict mode: the vault opens only with the master password AND this
+/// phone's hardware key.
+class _StrictTile extends StatefulWidget {
+  const _StrictTile({required this.app});
+  final AppState app;
+  @override
+  State<_StrictTile> createState() => _StrictTileState();
+}
+
+class _StrictTileState extends State<_StrictTile> {
+  bool? strict;
+  bool pending = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final s = Core.call('is_strict') == true;
+    final p = await widget.app.strictSetupPending();
+    if (mounted) {
+      setState(() {
+        strict = s;
+        pending = p;
+      });
+    }
+  }
+
+  Future<void> _act(Future<void> Function(String pw) f, String title, String body) async {
+    final pw = await _askPassword(context, title, body);
+    if (pw == null) return;
+    try {
+      await f(pw);
+    } catch (e) {
+      if (mounted) showError(context, e);
+    }
+    await _load();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.app.hardwareKey == null || strict == null) return const SizedBox.shrink();
+    if (pending && strict == false) {
+      return ListTile(
+        key: const Key('strict-adopt'),
+        leading: const Icon(Icons.shield, color: ClvColors.gold500),
+        title: const Text('Set up strict mode on this phone'),
+        subtitle: const Text('It was turned on from another of your devices'),
+        onTap: () => _act(widget.app.adoptStrictMode, 'Strict mode',
+            'Type your master password, then confirm with your fingerprint. From then on this phone needs both to open your vault.'),
+      );
+    }
+    return SwitchListTile(
+      key: const Key('strict-switch'),
+      secondary: const Icon(Icons.shield_outlined),
+      title: const Text('Strict mode'),
+      subtitle: Text(strict!
+          ? 'On: master password AND this phone\'s fingerprint'
+          : 'Require the master password AND your fingerprint. Needs a recovery key first.'),
+      value: strict!,
+      onChanged: (v) => _act(
+        v ? widget.app.enableStrictMode : widget.app.disableStrictMode,
+        v ? 'Turn on strict mode' : 'Turn off strict mode',
+        v
+            ? 'A stolen password alone, or this phone alone, will not open your vault. Other devices need setting up again, and your recovery key becomes the only way back if every device is lost.'
+            : 'Your master password alone will open the vault again.',
+      ),
+    );
   }
 }

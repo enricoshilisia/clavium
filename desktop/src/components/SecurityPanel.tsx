@@ -12,7 +12,8 @@ import {
   setEmailBreachCheck,
   type EmailBreaches,
 } from "../breach";
-import { helloDisable, helloEnable, helloStatus, type HelloStatus } from "../passkeys";
+import { helloDisable, helloEnable, helloStatus, strictDisable, strictEnable, strictStatus, type HelloStatus, type StrictStatus } from "../passkeys";
+import { vaultHasRecoveryKey } from "../api";
 import { unlockInfo } from "../sync";
 import type { HealthReport, VaultRecord } from "../types";
 
@@ -59,6 +60,36 @@ export default function SecurityPanel({ records, onClose, onOpen, onChanged, min
     }
   }
 
+  // ---- strict mode ----
+  const [strict, setStrict] = useState<StrictStatus | null>(null);
+  const [strictPw, setStrictPw] = useState("");
+  const [strictBusy, setStrictBusy] = useState(false);
+  const [hasRecovery, setHasRecovery] = useState(true);
+  const [oldPw, setOldPw] = useState("");
+  useEffect(() => {
+    strictStatus().then(setStrict).catch(() => setStrict(null));
+    vaultHasRecoveryKey().then(setHasRecovery).catch(() => {});
+  }, [recoveryKey]);
+  async function toggleStrict(e: React.FormEvent) {
+    e.preventDefault();
+    if (!strict) return;
+    setStrictBusy(true);
+    setError(null);
+    try {
+      if (strict.strict) await strictDisable(strictPw);
+      else await strictEnable(strictPw);
+      setStrictPw("");
+      setStrict(await strictStatus());
+      setHello(await helloStatus());
+      onChanged();
+    } catch (err) {
+      const m = errorMessage(err);
+      if (m !== "cancelled") setError(m);
+    } finally {
+      setStrictBusy(false);
+    }
+  }
+
   // ---- breaches ----
   const [, rerender] = useState(0);
   const [checking, setChecking] = useState(false);
@@ -93,7 +124,8 @@ export default function SecurityPanel({ records, onClose, onOpen, onChanged, min
     if (pw1 !== pw2) return setError("The two passwords do not match.");
     if (pw1.length < minPasswordLength) return setError(`Use at least ${minPasswordLength} characters.`);
     try {
-      await vaultChangeMasterPassword(pw1);
+      await vaultChangeMasterPassword(pw1, strict?.strict ? oldPw : undefined);
+      setOldPw("");
       unlockInfo.passwordLength = pw1.length;
       setPw1("");
       setPw2("");
@@ -233,8 +265,32 @@ export default function SecurityPanel({ records, onClose, onOpen, onChanged, min
           </>
         )}
 
+        {strict?.helloAvailable && (
+          <>
+            <h3>Strict mode</h3>
+            <p className="faint">
+              {strict.strict
+                ? "On: this vault opens only with your master password AND Windows Hello on a device you set up. A stolen password alone, or this PC alone, is not enough."
+                : "Require your master password AND Windows Hello every time. A stolen password alone, or a stolen PC alone, cannot open the vault. Other devices need approving again, and your recovery key becomes the only way back if every device is lost."}
+            </p>
+            {!strict.strict && !hasRecovery ? (
+              <div className="clv-notice">Create a recovery key below first. With strict mode on, it is your only way back if every device is lost.</div>
+            ) : (
+              <form className="unlock-form" onSubmit={toggleStrict}>
+                <input className="clv-input" type="password" placeholder="Master password" value={strictPw} onChange={(e) => setStrictPw(e.currentTarget.value)} required />
+                <button className="clv-btn clv-btn-sm" type="submit" disabled={strictBusy}>
+                  {strictBusy ? "Waiting for Windows Hello…" : strict.strict ? "Turn strict mode off" : "Turn strict mode on"}
+                </button>
+              </form>
+            )}
+          </>
+        )}
+
         <h3>Master password</h3>
         <form className="unlock-form" onSubmit={changePassword}>
+          {strict?.strict && (
+            <input className="clv-input" type="password" placeholder="Current master password" value={oldPw} onChange={(e) => setOldPw(e.currentTarget.value)} required />
+          )}
           <input className="clv-input" type="password" placeholder="New master password" value={pw1} onChange={(e) => setPw1(e.currentTarget.value)} minLength={10} required />
           <input className="clv-input" type="password" placeholder="Type it again" value={pw2} onChange={(e) => setPw2(e.currentTarget.value)} required />
           <button className="clv-btn" type="submit">

@@ -122,4 +122,48 @@ void main() {
     expect((sent['credential'] as Map)['rawId'], 'cred');
     expect(sent['client_device_id'], isNotEmpty);
   });
+
+  test('strict mode: password and fingerprint together, and a second phone joins', () async {
+    const pw = 'correct horse battery staple';
+    final dirB = Directory.systemTemp.createTempSync('clavium_hw_b');
+    addTearDown(() => dirB.deleteSync(recursive: true));
+    final a = AppState(
+      storage: DeviceStorage(secure: MemoryStore(), blobs: DirectoryBlobStore(() async => dir)),
+      api: ApiClient(),
+      biometrics: FakeBiometrics(),
+      liveSync: false,
+      hardwareKey: FakeChip(),
+    );
+    await a.init();
+    await a.createVault(pw);
+    await a.addRecord({'title': 'Bank', 'password': 'p'});
+    // Phone B has the same vault from before strict mode.
+    final fileBefore = await a.storage.readVault();
+    await expectLater(a.enableStrictMode(pw), throwsA(isA<CoreException>()), reason: 'needs a recovery key first');
+    await a.createRecoveryKey();
+    await a.enableStrictMode(pw);
+    expect(await a.vaultIsStrict(), isTrue);
+    final strictHeader = (Core.call('sync_state') as Map)['header'];
+    a.lock();
+    await expectLater(a.unlock(pw), throwsA(anything), reason: 'the password alone no longer opens it');
+    await a.unlockStrict(pw);
+    expect(a.records.single.title, 'Bank');
+    a.lock();
+
+    final storageB = DeviceStorage(secure: MemoryStore(), blobs: DirectoryBlobStore(() async => dirB));
+    await storageB.writeVault(fileBefore);
+    final b = AppState(storage: storageB, api: ApiClient(), biometrics: FakeBiometrics(), liveSync: false, hardwareKey: FakeChip());
+    await b.init();
+    await b.unlock(pw); // still the old way, until it joins
+    await storageB.setPref('strict_pending', {'header': strictHeader, 'revision': 2});
+    expect(await b.strictSetupPending(), isTrue);
+    await b.adoptStrictMode(pw);
+    expect(await b.vaultIsStrict(), isTrue);
+    expect(await b.strictSetupPending(), isFalse);
+    b.lock();
+    await expectLater(b.unlock(pw), throwsA(anything));
+    await b.unlockStrict(pw);
+    expect(b.records.single.title, 'Bank');
+    b.lock();
+  });
 }

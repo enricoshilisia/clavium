@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { getKeyring, type AccountSession } from "../account";
 import { defaultVaultPath, errorMessage, vaultCreate, vaultExists, vaultListRecords, vaultRestoreFromKeyring, vaultUnlock } from "../api";
 import { pull, unlockInfo } from "../sync";
-import { helloStatus, vaultUnlockHello } from "../passkeys";
+import { helloStatus, strictStatus, vaultUnlockHello, vaultUnlockStrict } from "../passkeys";
 import { LoggedOut } from "./AccountPanel";
 import type { VaultRecord } from "../types";
 import logo from "../assets/clavium-logo.png";
@@ -29,6 +29,7 @@ export default function UnlockScreen({ onUnlocked }: Props) {
   const [restoreSession, setRestoreSession] = useState<AccountSession | null>(null);
 
   const [hello, setHello] = useState(false);
+  const [strict, setStrict] = useState(false);
 
   useEffect(() => {
     (async () => {
@@ -36,7 +37,10 @@ export default function UnlockScreen({ onUnlocked }: Props) {
       setPath(resolved);
       const ex = await vaultExists(resolved);
       setExists(ex);
-      if (ex) setHello((await helloStatus(resolved).catch(() => ({ available: false, enabled: false }))).enabled);
+      if (ex) {
+        setHello((await helloStatus(resolved).catch(() => ({ available: false, enabled: false }))).enabled);
+        setStrict((await strictStatus(resolved).catch(() => ({ strict: false, helloAvailable: false }))).strict);
+      }
     })();
   }, []);
 
@@ -60,7 +64,8 @@ export default function UnlockScreen({ onUnlocked }: Props) {
     setError(null);
     setBusy(true);
     try {
-      const records = await vaultUnlock(path, password);
+      // Strict mode: the password opens one layer, Windows Hello the other.
+      const records = strict ? await vaultUnlockStrict(path, password) : await vaultUnlock(path, password);
       unlockInfo.passwordLength = password.length;
       onUnlocked(records);
     } catch (err) {
@@ -209,9 +214,10 @@ export default function UnlockScreen({ onUnlocked }: Props) {
           {error && <div className="clv-notice clv-notice-danger">{error}</div>}
 
           <button type="submit" className="clv-btn clv-btn-primary" disabled={busy || !password}>
-            {busy ? "Working…" : exists ? "Unlock" : "Create vault"}
+            {busy ? (strict ? "Waiting for Windows Hello…" : "Working…") : exists ? (strict ? "Unlock with password + Windows Hello" : "Unlock") : "Create vault"}
           </button>
-          {exists && hello && (
+          {exists && strict && <p className="faint">Strict mode is on: after your master password, Windows Hello confirms it is you on this PC.</p>}
+          {exists && hello && !strict && (
             <button type="button" className="clv-btn" onClick={handleHello} disabled={busy}>
               Unlock with Windows Hello
             </button>
