@@ -40,7 +40,12 @@ void main() {
     await t.enterText(find.byKey(const Key('master-password')), 'correct horse battery staple');
     await t.enterText(find.byKey(const Key('master-password-confirm')), 'correct horse battery staple');
     await t.tap(find.byKey(const Key('create-submit')));
-    await t.runAsync(() => Future<void>.delayed(const Duration(seconds: 2)));
+    // Creating a vault runs the deliberately slow password hashing; wait
+    // for the vault screen rather than a fixed time (slower under load).
+    for (var i = 0; i < 60 && find.text('Vault').evaluate().isEmpty; i++) {
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 250)));
+      await t.pump();
+    }
     await settle(t);
     expect(find.text('Vault'), findsWidgets);
     expect(find.textContaining('Nothing here yet'), findsOneWidget);

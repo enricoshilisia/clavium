@@ -14,7 +14,7 @@ import {
 } from "../breach";
 import { helloDisable, helloEnable, helloStatus, strictDisable, strictEnable, strictStatus, type HelloStatus, type StrictStatus } from "../passkeys";
 import { vaultHasRecoveryKey } from "../api";
-import { unlockInfo } from "../sync";
+import { adoptStrict, strictPending, unlockInfo } from "../sync";
 import type { HealthReport, VaultRecord } from "../types";
 
 interface Props {
@@ -79,7 +79,9 @@ export default function SecurityPanel({ records, onClose, onOpen, onChanged, min
       if (strict.strict) await strictDisable(strictPw);
       else await strictEnable(strictPw);
       setStrictPw("");
-      setStrict(await strictStatus());
+      const st = await strictStatus();
+      setStrict(st);
+      unlockInfo.strict = st.strict;
       setHello(await helloStatus());
       onChanged();
     } catch (err) {
@@ -273,7 +275,35 @@ export default function SecurityPanel({ records, onClose, onOpen, onChanged, min
                 ? "On: this vault opens only with your master password AND Windows Hello on a device you set up. A stolen password alone, or this PC alone, is not enough."
                 : "Require your master password AND Windows Hello every time. A stolen password alone, or a stolen PC alone, cannot open the vault. Other devices need approving again, and your recovery key becomes the only way back if every device is lost."}
             </p>
-            {!strict.strict && !hasRecovery ? (
+            {!strict.strict && strictPending() ? (
+              <form
+                className="unlock-form"
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  setStrictBusy(true);
+                  setError(null);
+                  try {
+                    await adoptStrict(strictPw);
+                    setStrictPw("");
+                    const st = await strictStatus();
+                    setStrict(st);
+                    unlockInfo.strict = st.strict;
+                    onChanged();
+                  } catch (err) {
+                    const m = errorMessage(err);
+                    if (m !== "cancelled") setError(m);
+                  } finally {
+                    setStrictBusy(false);
+                  }
+                }}
+              >
+                <div className="clv-notice">Strict mode was turned on from another of your devices. Set up this computer to join it.</div>
+                <input className="clv-input" type="password" placeholder="Master password" value={strictPw} onChange={(e) => setStrictPw(e.currentTarget.value)} required />
+                <button className="clv-btn clv-btn-sm" type="submit" disabled={strictBusy}>
+                  {strictBusy ? "Waiting for Windows Hello…" : "Set up strict mode on this computer"}
+                </button>
+              </form>
+            ) : !strict.strict && !hasRecovery ? (
               <div className="clv-notice">Create a recovery key below first. With strict mode on, it is your only way back if every device is lost.</div>
             ) : (
               <form className="unlock-form" onSubmit={toggleStrict}>

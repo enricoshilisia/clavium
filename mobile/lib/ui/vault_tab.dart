@@ -174,7 +174,13 @@ class VaultTab extends StatelessWidget {
               content: Text(n),
               actions: const [SizedBox.shrink()],
             ),
-          if (team != null && team.role != null && !team.hasKey)
+          if (team != null && team.strictRequired)
+          MaterialBanner(
+            backgroundColor: ClvColors.navy800,
+            content: Text('${team.orgName} requires strict mode to open its team vaults. Turn it on in Settings.'),
+            actions: const [SizedBox.shrink()],
+          ),
+        if (team != null && team.role != null && !team.hasKey && !team.strictRequired)
             const MaterialBanner(
               backgroundColor: ClvColors.navy800,
               content: Text(

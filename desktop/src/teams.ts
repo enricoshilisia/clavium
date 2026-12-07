@@ -18,6 +18,8 @@ export interface TeamInfo {
   needs_rotation: boolean;
   wrapped_key: unknown | null;
   pending: boolean;
+  /** The organization requires strict mode and this vault is not strict. */
+  strict_required?: boolean;
 }
 
 export interface OrgInfo {

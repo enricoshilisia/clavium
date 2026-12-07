@@ -87,3 +87,13 @@ def apply_group_rules(org, actor=None) -> dict:
 
 def rule_group_ids(org) -> set:
     return set(TeamGroupRule.objects.filter(team__organization=org).values_list("group_id", flat=True))
+
+
+def strict_blocked(team, account) -> bool:
+    """The team's organization requires strict mode and this person's
+    synced vault is not in it."""
+    from accounts.unlock_methods import is_strict
+    from orgs.models import OrgPolicy
+
+    policy = OrgPolicy.objects.filter(organization=team.organization).first()
+    return bool(policy and policy.require_strict_mode) and not is_strict(account)

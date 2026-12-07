@@ -97,8 +97,9 @@ def _not_found():
     return Response({"detail": "no such team vault"}, status=404)
 
 
-def _team_payload(team, access, can_manage):
+def _team_payload(team, access, can_manage, blocked=False):
     return {
+        "strict_required": blocked,
         "id": str(team.id),
         "name": team.name,
         "organization": {"id": str(team.organization_id), "name": team.organization.name},
@@ -106,7 +107,7 @@ def _team_payload(team, access, can_manage):
         "can_manage": can_manage,
         "key_version": team.key_version,
         "needs_rotation": team.needs_rotation,
-        "wrapped_key": access.wrapped_key if access and access.has_current_key else None,
+        "wrapped_key": access.wrapped_key if access and access.has_current_key and not blocked else None,
         "pending": access is not None and not access.has_current_key,
     }
 
@@ -147,7 +148,7 @@ class TeamListView(APIView):
         out = []
         for a in accesses.values():
             if a.team.organization_id in set(org_ids):
-                out.append(_team_payload(a.team, a, a.role == Role.MANAGER or a.team.organization_id in admin_orgs))
+                out.append(_team_payload(a.team, a, a.role == Role.MANAGER or a.team.organization_id in admin_orgs, services.strict_blocked(a.team, request.user)))
         # Org admins also see teams they are not in, so they can manage them.
         for team in TeamVault.objects.filter(organization_id__in=admin_orgs).exclude(id__in=accesses.keys()).select_related("organization"):
             out.append(_team_payload(team, None, True))
@@ -355,6 +356,8 @@ class ItemsView(APIView):
         access = _access(team, request.user)
         if access is None or not access.has_current_key:
             return Response({"detail": "you do not have the key for this team vault yet"}, status=403)
+        if services.strict_blocked(team, request.user):
+            return Response({"code": "strict_required", "detail": "Your organization requires strict mode. Turn it on in Clavium's security settings to open team vaults."}, status=403)
         try:
             since = int(request.query_params.get("since", "0"))
         except ValueError:
@@ -389,6 +392,8 @@ class ItemsView(APIView):
                 return Response({"detail": "you do not have the key for this team vault"}, status=403)
             if not access.can_write:
                 return Response({"detail": "you can view this team vault but not change it"}, status=403)
+            if services.strict_blocked(team, request.user):
+                return Response({"code": "strict_required", "detail": "Your organization requires strict mode."}, status=403)
             if request.data.get("key_version") != team.key_version:
                 return Response({"detail": "the team key was replaced; pull again", "key_version": team.key_version}, status=409)
             existing = {r.item_id: r for r in TeamItem.objects.filter(team=team, item_id__in=[i["id"] for i in items.validated_data])}

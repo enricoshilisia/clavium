@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 // Desktop sync: the same protocol as the mobile app. The browser side only
 // moves ciphertext; Rust (via Tauri) decrypts, merges and decides.
 import { breachedPersonalCount } from "./breach";
@@ -64,7 +65,33 @@ async function syncKeyring(session: AccountSession, vaultId: string): Promise<st
     localStorage.setItem(KEYRING_REV, String(r.revision));
     return null;
   }
+  // Strict mode turned on elsewhere: offered under Security, where the
+  // person confirms with their password before this PC adopts it.
+  const isStrict = (h: any) => (h?.slots ?? []).some((x: any) => x.kind === "strict");
+  if (isStrict(remote.header) && !isStrict(local)) {
+    localStorage.setItem(STRICT_PENDING, JSON.stringify({ header: remote.header, revision: remote.revision }));
+    return "Strict mode was turned on from another of your devices. Set up this computer under Security so it needs your master password and Windows Hello too.";
+  }
   return "Your master password or unlock methods were changed on another device. This computer still unlocks the old way until you restore from your account again.";
+}
+
+export const STRICT_PENDING = "clavium.strict.pending";
+
+export function strictPending(): { header: unknown; revision: number } | null {
+  try {
+    return JSON.parse(localStorage.getItem(STRICT_PENDING) || "null");
+  } catch {
+    return null;
+  }
+}
+
+/** Join strict mode turned on elsewhere (password, then Windows Hello). */
+export async function adoptStrict(masterPassword: string) {
+  const p = strictPending();
+  if (!p) return;
+  await invoke("strict_adopt", { header: JSON.stringify(p.header), masterPassword });
+  localStorage.setItem(KEYRING_REV, String(p.revision));
+  localStorage.removeItem(STRICT_PENDING);
 }
 
 export async function syncNow(session: AccountSession): Promise<SyncOutcome> {
@@ -106,7 +133,7 @@ const POLICY_KEY = "clavium.policy";
 let lastHealthReport = 0;
 
 /** Length of the master password used at the last unlock (never the password). */
-export const unlockInfo = { passwordLength: 0 };
+export const unlockInfo: { passwordLength: number; strict: boolean | null } = { passwordLength: 0, strict: null };
 
 export function cachedPolicy(): Policy | null {
   try {
@@ -151,5 +178,8 @@ export function policyNotices(policy: Policy | null, hasRecoveryKey: boolean): s
     out.push(`${orgs} requires a master password of at least ${policy.min_master_password_length} characters. Change it under Security.`);
   }
   if (policy.require_recovery_key && !hasRecoveryKey) out.push(`${orgs} asks you to create a recovery key under Security.`);
+  if (policy.require_strict_mode && unlockInfo.strict === false) {
+    out.push(`${orgs} requires strict mode (master password AND Windows Hello). Turn it on under Security; until then its team vaults stay closed.`);
+  }
   return out;
 }

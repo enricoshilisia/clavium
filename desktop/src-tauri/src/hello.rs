@@ -248,6 +248,28 @@ pub fn strict_enable(state: State<AppState>, master_password: String) -> Result<
     crate::commands::reseal_session(session)
 }
 
+/// Strict mode was turned on from another device: join it (the header is
+/// accepted only if its strict slot opens with this password).
+#[tauri::command]
+pub fn strict_adopt(state: State<AppState>, header: String, master_password: String) -> Result<(), String> {
+    let remote: clavium_security_core::KeyringHeader = serde_json::from_str(&header).map_err(|e| format!("bad keyring from server: {e}"))?;
+    let vault_id = {
+        let guard = state.session.lock().map_err(|_| "busy")?;
+        vault_id_of(guard.as_ref().ok_or("no vault is unlocked")?)?
+    };
+    if native::sign(&vault_id, &challenge(&vault_id)).is_err() {
+        native::create(&vault_id)?;
+    }
+    let secret = secret_from_signature(&native::sign(&vault_id, &challenge(&vault_id))?);
+    let mut guard = state.session.lock().map_err(|_| "busy")?;
+    let session = guard.as_mut().ok_or("no vault is unlocked")?;
+    session
+        .vault
+        .adopt_strict(remote, &master_password, &strict_device_id(&vault_id), &secret)
+        .map_err(|e| e.to_string())?;
+    crate::commands::reseal_session(session)
+}
+
 #[tauri::command]
 pub fn strict_disable(state: State<AppState>, master_password: String) -> Result<(), String> {
     let mut guard = state.session.lock().map_err(|_| "busy")?;

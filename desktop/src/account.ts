@@ -251,6 +251,7 @@ export interface Policy {
   allow_export: boolean;
   require_recovery_key: boolean;
   allow_share_links?: boolean;
+  require_strict_mode?: boolean;
   organizations: string[];
 }
 

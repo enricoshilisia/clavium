@@ -248,6 +248,15 @@ class AppState extends ChangeNotifier {
   }
 
   /// Things the organization asks for that this vault does not meet yet.
+  /// Is the open vault in strict mode (refreshed at unlock and when changed).
+  bool get strictNow {
+    try {
+      return phase == Phase.unlocked && Core.call('is_strict') == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   List<String> get policyNotices {
     final out = <String>[];
     final min = (policy['min_master_password_length'] as int?) ?? 0;
@@ -257,6 +266,9 @@ class AppState extends ChangeNotifier {
     }
     if (policy['require_recovery_key'] == true && phase == Phase.unlocked && !slots().any((s) => s['kind'] == 'recovery')) {
       out.add('$orgs asks you to create a recovery key. Do it in Settings.');
+    }
+    if (policy['require_strict_mode'] == true && phase == Phase.unlocked && !strictNow) {
+      out.add('$orgs requires strict mode (master password AND fingerprint). Turn it on in Settings; until then its team vaults stay closed.');
     }
     return out;
   }

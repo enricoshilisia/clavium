@@ -18,7 +18,7 @@
 <div class="card">
   <h2>Members</h2>
   <table>
-    <tr><th>Email</th><th>Role</th><th>Health</th><th>Devices</th><th>Recovery key</th><th></th></tr>
+    <tr><th>Email</th><th>Role</th><th>Health</th><th>Devices</th><th>Recovery key</th><th>Unlock</th><th></th></tr>
     {% for m in members %}
     <tr>
       <td>{{ m.account.email }} {% if m.scim_managed %}<span class="pill">SCIM</span>{% endif %}{% if m.entra_managed %}<span class="pill">Microsoft 365</span>{% endif %} {% if m.pending_invite %}<span class="pill gold">invite pending</span>{% endif %}</td>
@@ -31,6 +31,7 @@
       <td>{% if m.health %}<span class="{% if m.health.score >= 80 %}score-good{% elif m.health.score >= 50 %}score-ok{% else %}score-bad{% endif %}">{{ m.health.score }}</span> <span class="faint">{{ m.health.weak }} weak · {{ m.health.reused }} reused{% if m.health.breached %} · </span><span class="score-bad">{{ m.health.breached }} breached</span><span class="faint">{% endif %}</span>{% if m.email_breaches %} <span class="pill" style="background:rgba(217,83,79,.25);color:#ffb3b1" title="{{ m.email_breaches|join:', ' }}">email in {{ m.email_breaches|length }} breach{{ m.email_breaches|length|pluralize:"es" }}</span>{% endif %}{% else %}<span class="faint">not reported</span>{% endif %}</td>
       <td>{{ m.active_devices }}</td>
       <td>{% if m.health %}{% if m.health.has_recovery_key %}yes{% else %}<span class="score-ok">no</span>{% endif %}{% else %}<span class="faint">–</span>{% endif %}</td>
+      <td>{% if m.unlock.strict %}<span class="pill" style="background:rgba(63,174,107,.25);color:#9be3b6">strict</span>{% elif m.unlock.hardware_unlock %}<span class="pill">device key</span>{% elif m.unlock.synced %}<span class="faint">password</span>{% else %}<span class="faint">not synced</span>{% endif %}{% if m.unlock.passkeys %} <span class="pill">{{ m.unlock.passkeys }} passkey{{ m.unlock.passkeys|pluralize }}</span>{% endif %}{% if policy.require_strict_mode and not m.unlock.strict %} <span class="pill gold">team vaults closed</span>{% endif %}</td>
       <td style="white-space:nowrap">
         {% if m.pending_invite %}<form class="inline" method="post" action="{% url 'console-action' org.id %}">{% csrf_token %}<input type="hidden" name="action" value="invite_link"><input type="hidden" name="membership_id" value="{{ m.id }}"><button type="submit">Invite link</button></form>{% endif %}
         <form class="inline" method="post" action="{% url 'console-action' org.id %}">{% csrf_token %}<input type="hidden" name="action" value="signout_all"><input type="hidden" name="membership_id" value="{{ m.id }}"><button type="submit">Sign out everywhere</button></form>
@@ -82,6 +83,7 @@
       <p><label><input type="checkbox" name="allow_export" {% if policy.allow_export %}checked{% endif %}> Allow exporting vault contents</label></p>
       <p><label><input type="checkbox" name="require_recovery_key" {% if policy.require_recovery_key %}checked{% endif %}> Ask members to create a recovery key</label></p>
       <p><label><input type="checkbox" name="allow_share_links" {% if policy.allow_share_links %}checked{% endif %}> Allow sending items with one-time share links</label></p>
+      <p><label><input type="checkbox" name="require_strict_mode" {% if policy.require_strict_mode %}checked{% endif %}> Require strict mode (master password AND a device key) to open this organization's team vaults</label></p>
       <p><label><input type="checkbox" name="check_email_breaches" {% if policy.check_email_breaches %}checked{% endif %}> Check members' work email addresses against known data breaches{% if not hibp_configured %} <span class="faint">(not set up on this server yet)</span>{% endif %}</label></p>
       <button class="primary" type="submit">Save policy</button>
     </form>

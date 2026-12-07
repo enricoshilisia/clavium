@@ -19,6 +19,7 @@ class TeamInfo {
   bool get needsRotation => raw['needs_rotation'] == true;
   Object? get wrappedKey => raw['wrapped_key'];
   bool get hasKey => wrappedKey != null && role != null;
+  bool get strictRequired => raw['strict_required'] == true;
   bool get canWrite => hasKey && (role == 'manager' || role == 'editor');
 }
 

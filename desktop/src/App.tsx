@@ -4,7 +4,8 @@ import { vaultLock } from "./api";
 import { managed } from "./managed";
 import { forgetTeamKey } from "./teams";
 import { forgetBreaches } from "./breach";
-import { cachedPolicy } from "./sync";
+import { cachedPolicy, unlockInfo } from "./sync";
+import { strictStatus } from "./passkeys";
 import UnlockScreen from "./components/UnlockScreen";
 import VaultView from "./components/VaultView";
 import type { VaultRecord } from "./types";
@@ -61,6 +62,9 @@ function App() {
       <UnlockScreen
         onUnlocked={(initialRecords) => {
           lastActivity.current = Date.now();
+          strictStatus()
+            .then((st) => (unlockInfo.strict = st.strict))
+            .catch(() => {});
           setRecords(initialRecords);
           setUnlocked(true);
         }}

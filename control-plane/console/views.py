@@ -4,6 +4,7 @@ the Clavium account (owners and admins only). It never sees vault
 contents: everything here is metadata the control plane already holds."""
 
 from accounts import email_verification
+from accounts.unlock_methods import summary as unlock_summary
 
 from django.contrib import messages
 from django.contrib.auth import authenticate, login, logout
@@ -108,6 +109,7 @@ def org_dashboard(request, org_id):
         m.health = health.get(m.account_id)
         b = email_breaches.get(m.account_id)
         m.email_breaches = [x["title"] for x in b.breaches] if b else []
+        m.unlock = unlock_summary(m.account)
         m.pending_invite = not m.account.has_usable_password()
     account_ids = [m.account_id for m in members]
     devices = Device.objects.filter(account_id__in=account_ids, revoked_at__isnull=True).select_related("account").order_by("-last_seen_at")
@@ -270,6 +272,7 @@ def org_action(request, org_id):
         p.require_recovery_key = request.POST.get("require_recovery_key") == "on"
         p.allow_share_links = request.POST.get("allow_share_links") == "on"
         p.check_email_breaches = request.POST.get("check_email_breaches") == "on"
+        p.require_strict_mode = request.POST.get("require_strict_mode") == "on"
         p.updated_by = request.user
         p.save()
         AuditLogEntry.record(organization=org, actor=request.user, action="policy.updated", obj=p, **p.as_dict())

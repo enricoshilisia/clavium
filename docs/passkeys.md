@@ -23,8 +23,18 @@ The relying-party id (`CLAVIUM_WEBAUTHN_RP_ID`, default: the host of `CLAVIUM_PU
 
 If the Android app is signed with another key, list its SHA-256 fingerprint in `CLAVIUM_ANDROID_CERT_SHA256`.
 
+## Strict mode
+
+The vault opens only with the master password **and** a device's hardware key (Windows Hello, or the phone's security chip behind its fingerprint or screen lock).
+
+- **How it works:** one copy of the vault key per device, each wrapped with that device's hardware secret, all wrapped together under the master password. A password alone, or a device alone, opens nothing.
+- **Changing the password** re-encrypts only the outer layer, so other devices need not be present.
+- **Turning it on** needs the master password and an existing recovery key. It removes the password-only and device-only unlock methods; the recovery key stays as the way back if every device is lost.
+- **Other devices** are told on their next sync and join under Security / Settings with the master password plus their own hardware key. A strict setup from the server is accepted only if it opens with the person's password, so a server cannot invent one.
+- **Organizations** can require it in the console policy. The server checks each member's synced key list (it never sees keys) and keeps the organization's team vaults closed until the member's vault is strict. The console shows each member's unlock method.
+
 ## Next phases
 
-1. Strict mode: master password **and** hardware key together, required per role by the organization, with recovery-key and organization-recovery safeguards.
+1. Organization recovery (a threshold of admins can restore access), and per-role strict requirements.
 2. Hardware key attestation (proof the key really sits in secure hardware), then device-bound sessions.
 3. Clavium as a passkey manager for other sites: Android Credential Provider, the browser extension, recent Windows 11, then Apple.

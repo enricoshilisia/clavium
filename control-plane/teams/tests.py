@@ -29,7 +29,7 @@ def item(i=None, rev=0, deleted=False):
 
 
 @override_settings(SECURE_SSL_REDIRECT=False)
-class TeamTests(TestCase):
+class TeamBase(TestCase):
     def setUp(self):
         cache.clear()
         self.owner_acct = Account.objects.create_user("owner@contoso.com", PW)
@@ -80,6 +80,10 @@ class TeamTests(TestCase):
             body.update(public_key=self.keys[acct.id], wrapped_key=wrapped(), key_version=1)
         return self.owner.post(f"/api/teams/{tid}/members/", body, format="json")
 
+
+
+@override_settings(SECURE_SSL_REDIRECT=False)
+class TeamTests(TeamBase):
     def test_only_org_admins_create_and_creator_is_manager_with_key(self):
         r = self.bob.post("/api/teams/", {"id": str(uuid.uuid4()), "organization_id": str(self.org.id), "name": "X", "wrapped_key": wrapped()}, format="json")
         self.assertEqual(r.status_code, 403)
@@ -249,3 +253,37 @@ class TeamTests(TestCase):
         bad = {**wrapped(), "ciphertext": b64(10)}
         r = self.owner.post("/api/teams/", {"id": str(uuid.uuid4()), "organization_id": str(self.org.id), "name": "X", "wrapped_key": bad}, format="json")
         self.assertEqual(r.status_code, 400)
+
+
+@override_settings(SECURE_SSL_REDIRECT=False)
+class StrictPolicyTests(TeamBase):
+    """Team vaults stay closed to members whose vault is not strict when
+    the organization requires strict mode."""
+
+    def keyring(self, acct, strict):
+        from sync.models import SyncVault
+
+        slots = [{"kind": "strict" if strict else "password", "id": str(uuid.uuid4())}, {"kind": "recovery", "id": str(uuid.uuid4())}]
+        SyncVault.objects.update_or_create(account=acct, defaults={"vault_id": uuid.uuid4(), "keyring_header": {"vault_id": "x", "slots": slots}})
+
+    def test_strict_policy_closes_team_vaults_until_strict(self):
+        from orgs.models import OrgPolicy
+
+        tid = self.create_team()
+        self.add(tid, self.bob_acct)
+        self.owner.post(f"/api/teams/{tid}/items/", {"key_version": 1, "items": [item()]}, format="json")
+        OrgPolicy.objects.update_or_create(organization=self.org, defaults={"require_strict_mode": True})
+        self.keyring(self.bob_acct, strict=False)
+        t = self.bob.get("/api/teams/").json()["teams"][0]
+        self.assertEqual((t["strict_required"], t["wrapped_key"]), (True, None))
+        r = self.bob.get(f"/api/teams/{tid}/items/?since=0")
+        self.assertEqual((r.status_code, r.json()["code"]), (403, "strict_required"))
+        self.assertTrue(self.bob.get("/api/orgs/policy/mine/").json()["require_strict_mode"])
+        self.keyring(self.bob_acct, strict=True)
+        t = self.bob.get("/api/teams/").json()["teams"][0]
+        self.assertEqual(t["strict_required"], False)
+        self.assertIsNotNone(t["wrapped_key"])
+        self.assertEqual(self.bob.get(f"/api/teams/{tid}/items/?since=0").status_code, 200)
+        self.client.force_login(self.owner_acct)
+        page = self.client.get(f"/console/{self.org.id}/")
+        self.assertContains(page, "strict</span>")

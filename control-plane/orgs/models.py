@@ -115,6 +115,10 @@ class OrgPolicy(models.Model):
     # Check members' work email addresses against known data breaches
     # (Have I Been Pwned; needs CLAVIUM_HIBP_API_KEY on the server).
     check_email_breaches = models.BooleanField(default=False)
+    # Members' vaults must open only with master password AND a device's
+    # hardware key. Team vaults of this organization stay closed to
+    # members whose synced vault is not in strict mode.
+    require_strict_mode = models.BooleanField(default=False)
     updated_at = models.DateTimeField(auto_now=True)
     updated_by = models.ForeignKey(Account, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
 
@@ -124,6 +128,7 @@ class OrgPolicy(models.Model):
         "allow_export": True,
         "require_recovery_key": False,
         "allow_share_links": True,
+        "require_strict_mode": False,
     }
 
     def as_dict(self):
@@ -134,6 +139,7 @@ class OrgPolicy(models.Model):
             "require_recovery_key": self.require_recovery_key,
             "allow_share_links": self.allow_share_links,
             "check_email_breaches": self.check_email_breaches,
+            "require_strict_mode": self.require_strict_mode,
         }
 
     @classmethod
@@ -152,6 +158,7 @@ class OrgPolicy(models.Model):
             eff["allow_export"] = eff["allow_export"] and p.allow_export
             eff["require_recovery_key"] = eff["require_recovery_key"] or p.require_recovery_key
             eff["allow_share_links"] = eff["allow_share_links"] and p.allow_share_links
+            eff["require_strict_mode"] = eff["require_strict_mode"] or p.require_strict_mode
         eff["organizations"] = sources
         return eff
 
