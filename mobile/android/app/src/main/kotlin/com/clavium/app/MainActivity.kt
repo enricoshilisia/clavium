@@ -22,6 +22,8 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        HardwareKey(this).register(flutterEngine.dartExecutor.binaryMessenger)
+        Passkeys(this).register(flutterEngine.dartExecutor.binaryMessenger)
         // Settings screen: is Clavium the autofill service, and a way to
         // open Android's chooser.
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "clavium/autofill_settings").setMethodCallHandler { call, result ->

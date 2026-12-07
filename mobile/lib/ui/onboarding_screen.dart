@@ -147,6 +147,23 @@ class _RestoreScreenState extends State<RestoreScreen> {
     }
   }
 
+  Future<void> _withPasskey() async {
+    if (masterPw.text.isEmpty) {
+      showError(context, 'Type your master password first: the passkey signs you in, the master password unlocks your vault.');
+      return;
+    }
+    setState(() => busy = true);
+    try {
+      final s = await widget.app.passkeySession(server.text.trim());
+      await widget.app.restoreWithSession(s, masterPw.text);
+      if (mounted) Navigator.of(context).popUntil((r) => r.isFirst);
+    } catch (e) {
+      if (mounted) showError(context, e);
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -174,6 +191,15 @@ class _RestoreScreenState extends State<RestoreScreen> {
           onPressed: busy ? null : submit,
           child: busy ? const SizedBox(height: 18, width: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Text('Restore'),
         ),
+        if (widget.app.passkeysSupported) ...[
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            key: const Key('restore-with-passkey'),
+            icon: const Icon(Icons.key),
+            label: const Text('Use a passkey instead of the account password'),
+            onPressed: busy ? null : _withPasskey,
+          ),
+        ],
       ]),
     );
   }

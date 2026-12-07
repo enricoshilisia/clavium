@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'core/api_client.dart';
 import 'core/app_state.dart';
+import 'core/platform_keys.dart';
 import 'core/storage.dart';
 import 'ui/autofill_screen.dart';
 import 'ui/home_screen.dart';
@@ -35,13 +36,25 @@ class DeviceBiometrics implements BiometricPrompt {
 @pragma('vm:entry-point')
 void autofillMain() {
   WidgetsFlutterBinding.ensureInitialized();
-  final app = AppState(storage: DeviceStorage(), api: ApiClient(), biometrics: DeviceBiometrics(), liveSync: false);
+  final app = AppState(
+    storage: DeviceStorage(),
+    api: ApiClient(),
+    biometrics: DeviceBiometrics(),
+    liveSync: false,
+    hardwareKey: platformHasSecureKeys ? ChannelHardwareKey() : null,
+  );
   runApp(AutofillApp(app: app));
 }
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  final app = AppState(storage: DeviceStorage(), api: ApiClient(), biometrics: DeviceBiometrics());
+  final app = AppState(
+    storage: DeviceStorage(),
+    api: ApiClient(),
+    biometrics: DeviceBiometrics(),
+    hardwareKey: platformHasSecureKeys ? ChannelHardwareKey() : null,
+    passkeys: platformHasSecureKeys ? ChannelPasskeys() : null,
+  );
   app.init();
   runApp(ClaviumApp(app: app));
 }

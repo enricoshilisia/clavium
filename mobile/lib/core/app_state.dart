@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'api_client.dart';
 import 'models.dart';
 import 'native.dart';
+import 'platform_keys.dart';
 import 'storage.dart';
 import 'sync_service.dart';
 import 'team_service.dart';
@@ -21,8 +22,15 @@ abstract class BiometricPrompt {
 }
 
 class AppState extends ChangeNotifier {
-  AppState({required this.storage, required this.api, required this.biometrics, this.liveSync = true})
+  AppState({required this.storage, required this.api, required this.biometrics, this.liveSync = true, this.hardwareKey, this.passkeys})
       : sync = SyncService(api, storage);
+
+  /// The phone's secure-hardware key for daily unlock (Android); null
+  /// elsewhere, where the older biometric secret is used.
+  final HardwareKey? hardwareKey;
+
+  /// The system passkey prompt, for signing in to the account (Android).
+  final PasskeyAuthenticator? passkeys;
 
   final DeviceStorage storage;
   final ApiClient api;
@@ -120,7 +128,7 @@ class AppState extends ChangeNotifier {
     session = await storage.loadSession();
     final prefs = await storage.prefs();
     autoLockSeconds = (prefs['auto_lock_seconds'] as int?) ?? 60;
-    biometricEnabled = await storage.secure.read('biometric_secret') != null;
+    biometricEnabled = await storage.secure.read('biometric_secret') != null || await storage.secure.read('biometric_hw_blob') != null;
     phase = await storage.vaultExists() ? Phase.locked : Phase.onboarding;
     notifyListeners();
   }
@@ -165,8 +173,25 @@ class AppState extends ChangeNotifier {
 
   Future<bool> unlockWithBiometrics() async {
     if (!biometricEnabled) return false;
-    if (!await biometrics.authenticate('Unlock your Clavium vault')) return false;
-    final secret = await storage.secure.read('biometric_secret');
+    final String? secret;
+    final blob = await storage.secure.read('biometric_hw_blob');
+    if (blob != null && hardwareKey != null) {
+      // The secret is sealed by a key in the phone's secure chip; only the
+      // fingerprint / screen-lock prompt releases it.
+      try {
+        secret = await hardwareKey!.open(blob, 'Unlock your vault');
+      } on PlatformKeyException catch (e) {
+        if (e.code == 'invalidated') {
+          await _forgetBiometrics();
+          throw CoreException('Fingerprints changed on this phone. Unlock with your master password, then turn biometric unlock on again.');
+        }
+        if (e.code == 'cancelled') return false;
+        rethrow;
+      }
+    } else {
+      if (!await biometrics.authenticate('Unlock your Clavium vault')) return false;
+      secret = await storage.secure.read('biometric_secret');
+    }
     if (secret == null) return false;
     final file = await storage.readVault();
     await _persist(await Core.run('open_with_prf', {
@@ -547,6 +572,12 @@ class AppState extends ChangeNotifier {
   Future<void> restoreFromAccount(String server, String email, String accountPassword, String masterPassword) async {
     final s = await api.signIn(server, email, accountPassword,
         clientDeviceId: await storage.clientDeviceId(), deviceName: _deviceName, platform: _platform);
+    await restoreWithSession(s, masterPassword);
+  }
+
+  /// A new device that already signed in (password or passkey): fetch the
+  /// keyring, unlock it with the master password, pull everything.
+  Future<void> restoreWithSession(AccountSession s, String masterPassword) async {
     final ring = await api.getKeyring(s);
     if (ring == null) {
       throw SyncException('This account has no synced vault yet. Create a vault instead, then turn on sync.');
@@ -558,6 +589,76 @@ class AppState extends ChangeNotifier {
     await _persist(res);
     await sync.pull(s);
     await _afterUnlock();
+  }
+
+  // ---------- passkeys for the Clavium account ----------
+
+  bool get passkeysSupported => passkeys != null;
+
+  /// Sign in to the account with a passkey instead of the account password.
+  /// Returns the new session (also stored) without touching the vault.
+  Future<AccountSession> passkeySession(String server) async {
+    final pk = passkeys;
+    if (pk == null) throw CoreException('Passkeys are not available on this device.');
+    final o = await api.publicCall(server, 'POST', '/api/accounts/passkeys/login/options/') as Map;
+    final String response;
+    try {
+      response = await pk.get(o['options'] as String);
+    } on PlatformKeyException catch (e) {
+      if (e.code == 'none') throw CoreException('No Clavium passkey on this phone. Sign in with your password, then add one under Settings.');
+      if (e.code == 'cancelled') throw CoreException('Cancelled.');
+      rethrow;
+    }
+    final d = await api.publicCall(server, 'POST', '/api/accounts/passkeys/login/', body: {
+      'ceremony': o['ceremony'],
+      'credential': jsonDecode(response),
+      'client_device_id': await storage.clientDeviceId(),
+      'name': _deviceName,
+      'platform': _platform,
+    }) as Map;
+    return AccountSession(server: server, token: d['token'] as String, email: (d['account'] as Map)['email'] as String, deviceId: d['device_id'].toString());
+  }
+
+  /// Turn on sync for this (already unlocked) vault by signing in with a passkey.
+  Future<void> signInWithPasskey(String server) async {
+    final s = await passkeySession(server);
+    session = s;
+    await storage.saveSession(s);
+    notifyListeners();
+    if (phase == Phase.unlocked) {
+      await syncNow();
+      if (liveSync) unawaited(_liveLoop());
+      _startTeamTimer();
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> listPasskeys() async =>
+      (await api.call(session!, 'GET', '/api/accounts/passkeys/') as List).cast<Map<String, dynamic>>();
+
+  /// Make a passkey for this account in the phone's passkey provider.
+  Future<void> addPasskey() async {
+    final pk = passkeys;
+    final s = session;
+    if (pk == null || s == null) throw CoreException('Sign in first, on a phone that supports passkeys.');
+    final o = await api.call(s, 'POST', '/api/accounts/passkeys/register/options/') as Map;
+    final String response;
+    try {
+      response = await pk.create(o['options'] as String);
+    } on PlatformKeyException catch (e) {
+      if (e.code == 'cancelled') return;
+      rethrow;
+    }
+    await api.call(s, 'POST', '/api/accounts/passkeys/register/', body: {
+      'ceremony': o['ceremony'],
+      'credential': jsonDecode(response),
+      'name': _deviceName,
+    });
+    notifyListeners();
+  }
+
+  Future<void> removePasskey(String id) async {
+    await api.call(session!, 'DELETE', '/api/accounts/passkeys/$id/');
+    notifyListeners();
   }
 
   Future<void>? _inFlight;
@@ -748,13 +849,35 @@ class AppState extends ChangeNotifier {
 
   Future<String> _biometricCredentialId() async => 'device:${await storage.clientDeviceId()}';
 
+  /// True when biometric unlock uses the phone's secure hardware key.
+  Future<bool> biometricIsHardwareBound() async => await storage.secure.read('biometric_hw_blob') != null;
+
   Future<void> enableBiometrics() async {
-    if (!await biometrics.available()) {
-      throw CoreException('This device has no fingerprint, face or screen-lock unlock set up.');
-    }
-    if (!await biometrics.authenticate('Turn on biometric unlock')) return;
     final r = Random.secure();
     final secret = base64Encode(List<int>.generate(32, (_) => r.nextInt(256)));
+    String? sealed;
+    if (hardwareKey != null && await hardwareKey!.available()) {
+      try {
+        sealed = await hardwareKey!.seal(secret, 'Turn on fingerprint unlock');
+      } on PlatformKeyException catch (e) {
+        if (e.code == 'cancelled') return;
+        rethrow;
+      }
+    } else {
+      if (!await biometrics.available()) {
+        throw CoreException('This device has no fingerprint, face or screen-lock unlock set up.');
+      }
+      if (!await biometrics.authenticate('Turn on biometric unlock')) return;
+    }
+    // Replace any older slot for this device first.
+    final old = await storage.secure.read('biometric_slot');
+    if (old != null) {
+      try {
+        await _persist(Core.call('remove_slot', {'slot_id': old}));
+      } on CoreException {
+        // already gone
+      }
+    }
     final res = Core.call('add_prf_slot', {
       'credential_id': await _biometricCredentialId(),
       'prf_salt': base64Encode(utf8.encode('device-biometric')),
@@ -762,7 +885,12 @@ class AppState extends ChangeNotifier {
       'label': _deviceName,
     }) as Map;
     await _persist(res);
-    await storage.secure.write('biometric_secret', secret);
+    if (sealed != null) {
+      await storage.secure.write('biometric_hw_blob', sealed);
+      await storage.secure.delete('biometric_secret');
+    } else {
+      await storage.secure.write('biometric_secret', secret);
+    }
     await storage.secure.write('biometric_slot', res['slot_id'] as String);
     biometricEnabled = true;
     notifyListeners();
@@ -778,11 +906,19 @@ class AppState extends ChangeNotifier {
         // Slot already gone.
       }
     }
+    await _forgetBiometrics();
+    unawaited(syncNow());
+  }
+
+  Future<void> _forgetBiometrics() async {
     await storage.secure.delete('biometric_secret');
+    await storage.secure.delete('biometric_hw_blob');
     await storage.secure.delete('biometric_slot');
+    try {
+      await hardwareKey?.remove();
+    } catch (_) {}
     biometricEnabled = false;
     notifyListeners();
-    unawaited(syncNow());
   }
 
   Future<void> changeMasterPassword(String newPassword) async {

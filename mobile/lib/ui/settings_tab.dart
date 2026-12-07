@@ -69,7 +69,8 @@ class SettingsTab extends StatelessWidget {
               onTap: app.signOut,
             ),
           ],
-          const _Header('Security'),
+          if (app.session != null && app.passkeysSupported) _PasskeysSection(app: app),
+        const _Header('Security'),
         const _AutofillTile(),
           ListTile(
             key: const Key('check-link-tile'),
@@ -105,8 +106,13 @@ class SettingsTab extends StatelessWidget {
           SwitchListTile(
             secondary: const Icon(Icons.fingerprint),
             title: const Text('Unlock with biometrics'),
-            subtitle: const Text(
-              'Fingerprint, face or your phone\'s screen lock',
+            subtitle: FutureBuilder<bool>(
+              future: app.biometricIsHardwareBound(),
+              builder: (context, snap) => Text(
+                app.biometricEnabled && snap.data == true
+                    ? 'On, with a key in this phone\'s security chip'
+                    : 'Fingerprint, face or your phone\'s screen lock',
+              ),
             ),
             value: app.biometricEnabled,
             onChanged: (v) async {
@@ -414,6 +420,25 @@ class _SignInScreenState extends State<SignInScreen> {
               creating ? 'Create account and sync' : 'Sign in and sync',
             ),
           ),
+          if (!creating && widget.app.passkeysSupported)
+            OutlinedButton.icon(
+              key: const Key('passkey-sign-in'),
+              icon: const Icon(Icons.key),
+              label: const Text('Sign in with a passkey'),
+              onPressed: busy
+                  ? null
+                  : () async {
+                      setState(() => busy = true);
+                      try {
+                        await widget.app.signInWithPasskey(server.text.trim());
+                        if (context.mounted) Navigator.of(context).pop();
+                      } catch (e) {
+                        if (context.mounted) showError(context, e);
+                      } finally {
+                        if (mounted) setState(() => busy = false);
+                      }
+                    },
+            ),
           TextButton(
             onPressed: () => setState(() => creating = !creating),
             child: Text(
@@ -477,5 +502,82 @@ class _AutofillTileState extends State<_AutofillTile> with WidgetsBindingObserve
       trailing: on ? const Icon(Icons.check_circle, color: ClvColors.success) : const Icon(Icons.chevron_right),
       onTap: () => _ch.invokeMethod('open'),
     );
+  }
+}
+
+
+/// Passkeys that sign in to this Clavium account.
+class _PasskeysSection extends StatefulWidget {
+  const _PasskeysSection({required this.app});
+  final AppState app;
+  @override
+  State<_PasskeysSection> createState() => _PasskeysSectionState();
+}
+
+class _PasskeysSectionState extends State<_PasskeysSection> {
+  List<Map<String, dynamic>>? keys;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final k = await widget.app.listPasskeys();
+      if (mounted) setState(() => keys = k);
+    } catch (_) {
+      if (mounted) setState(() => keys = const []);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final k = keys;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const _Header('Passkeys'),
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        child: Text(
+          'Sign in to your Clavium account with your fingerprint instead of the account password. Passkeys only work on Clavium itself, so a fake site cannot steal them.',
+          style: TextStyle(color: ClvColors.textDim, fontSize: 13),
+        ),
+      ),
+      for (final p in k ?? const <Map<String, dynamic>>[])
+        ListTile(
+          leading: const Icon(Icons.key),
+          title: Text(p['name'] as String),
+          subtitle: Text([
+            if (p['synced'] == true) 'synced by your passkey provider' else 'on this device only',
+            if (p['last_used_at'] != null) 'last used ${(p['last_used_at'] as String).substring(0, 10)}',
+          ].join(' · ')),
+          trailing: IconButton(
+            tooltip: 'Remove',
+            icon: const Icon(Icons.delete_outline),
+            onPressed: () async {
+              try {
+                await widget.app.removePasskey(p['id'] as String);
+                await _load();
+              } catch (e) {
+                if (context.mounted) showError(context, e);
+              }
+            },
+          ),
+        ),
+      ListTile(
+        key: const Key('add-passkey'),
+        leading: const Icon(Icons.add, color: ClvColors.gold500),
+        title: const Text('Add a passkey'),
+        onTap: () async {
+          try {
+            await widget.app.addPasskey();
+            await _load();
+          } catch (e) {
+            if (context.mounted) showError(context, e);
+          }
+        },
+      ),
+    ]);
   }
 }
