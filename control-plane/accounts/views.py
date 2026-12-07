@@ -36,6 +36,62 @@ class RegisterView(APIView):
         )
 
 
+def issue_device_token(account, data):
+    """Register (or refresh) this install as a device of `account` and hand
+    out a fresh bearer token. Shared by password and passkey sign-in."""
+    device = Device.objects.filter(
+        account=account, client_device_id=data["client_device_id"]
+    ).first()
+
+    if device is not None and device.is_revoked:
+        return Response(
+            {"detail": "this device was revoked; reinstall to register as a new device"},
+            status=403,
+        )
+
+    public_key = data.get("public_key", "")
+
+    if device is None:
+        device = Device.objects.create(
+            account=account,
+            client_device_id=data["client_device_id"],
+            name=data["name"],
+            platform=data.get("platform", ""),
+            public_key=public_key,
+        )
+    else:
+        if public_key and device.public_key and public_key != device.public_key:
+            # Silently swapping the key here would orphan every shared
+            # vault this device already holds a wrapped grant for —
+            # those grants are bound to the specific keypair, not the
+            # device row. A real rotation is a revoke-and-re-register,
+            # not something that happens as a side effect of login.
+            return Response(
+                {
+                    "detail": "this device already has a different public key on file; "
+                    "revoke it and register as a new device to rotate keys"
+                },
+                status=409,
+            )
+        device.name = data["name"]
+        device.platform = data.get("platform", "")
+        if public_key and not device.public_key:
+            device.public_key = public_key
+        device.save(update_fields=["name", "platform", "public_key"])
+        device.tokens.filter(revoked_at__isnull=True).update(revoked_at=timezone.now())
+
+    _, raw_token = DeviceToken.issue(device)
+
+    return Response(
+        {
+            "device_id": str(device.id),
+            "token": raw_token,
+            "account": {"id": str(account.id), "email": account.email, **email_verification.status(account)},
+        },
+        status=201,
+    )
+
+
 class DeviceRegisterView(APIView):
     """Exchange account credentials for a device bearer token.
 
@@ -73,57 +129,7 @@ class DeviceRegisterView(APIView):
                 status=403,
             )
 
-        device = Device.objects.filter(
-            account=account, client_device_id=data["client_device_id"]
-        ).first()
-
-        if device is not None and device.is_revoked:
-            return Response(
-                {"detail": "this device was revoked; reinstall to register as a new device"},
-                status=403,
-            )
-
-        public_key = data.get("public_key", "")
-
-        if device is None:
-            device = Device.objects.create(
-                account=account,
-                client_device_id=data["client_device_id"],
-                name=data["name"],
-                platform=data.get("platform", ""),
-                public_key=public_key,
-            )
-        else:
-            if public_key and device.public_key and public_key != device.public_key:
-                # Silently swapping the key here would orphan every shared
-                # vault this device already holds a wrapped grant for —
-                # those grants are bound to the specific keypair, not the
-                # device row. A real rotation is a revoke-and-re-register,
-                # not something that happens as a side effect of login.
-                return Response(
-                    {
-                        "detail": "this device already has a different public key on file; "
-                        "revoke it and register as a new device to rotate keys"
-                    },
-                    status=409,
-                )
-            device.name = data["name"]
-            device.platform = data.get("platform", "")
-            if public_key and not device.public_key:
-                device.public_key = public_key
-            device.save(update_fields=["name", "platform", "public_key"])
-            device.tokens.filter(revoked_at__isnull=True).update(revoked_at=timezone.now())
-
-        _, raw_token = DeviceToken.issue(device)
-
-        return Response(
-            {
-                "device_id": str(device.id),
-                "token": raw_token,
-                "account": {"id": str(account.id), "email": account.email, **email_verification.status(account)},
-            },
-            status=201,
-        )
+        return issue_device_token(account, data)
 
 
 class DeviceListView(APIView):

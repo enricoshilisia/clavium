@@ -2,6 +2,7 @@ from django.contrib import admin
 from django.http import JsonResponse
 from django.urls import include, path
 
+from accounts.passkeys import assetlinks
 from accounts.views import verify_email_page
 from entra.notifications import notify as entra_notify
 from shares.views import share_page
@@ -10,6 +11,7 @@ from vaults.urls import shared_vault_urlpatterns
 urlpatterns = [
     path("admin/", admin.site.urls),
     path("api/health/", lambda request: JsonResponse({"status": "ok"})),
+    path(".well-known/assetlinks.json", assetlinks, name="assetlinks"),
     path("verify-email/", verify_email_page, name="verify-email"),
     path("api/accounts/", include("accounts.urls")),
     path("api/vaults/", include("vaults.urls")),

@@ -173,3 +173,31 @@ class EmailVerification(models.Model):
     @staticmethod
     def hash_link(token: str) -> str:
         return _hash_token(token)
+
+
+class AccountPasskey(models.Model):
+    """A passkey (WebAuthn credential) that signs in to this account.
+
+    Only the public key is stored. Signing in with it proves possession of
+    the private key, which stays in the person's authenticator (phone,
+    Windows Hello, security key) and works only on Clavium's own domain,
+    so a phishing site cannot use it.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    account = models.ForeignKey(Account, related_name="passkeys", on_delete=models.CASCADE)
+    credential_id = models.BinaryField(unique=True)
+    public_key = models.BinaryField()
+    sign_count = models.PositiveBigIntegerField(default=0)
+    transports = models.JSONField(default=list, blank=True)
+    aaguid = models.CharField(max_length=36, blank=True)
+    name = models.CharField(max_length=100)
+    # "multi_device" (synced, e.g. Google Password Manager) or "single_device"
+    # (bound to one device or security key).
+    device_type = models.CharField(max_length=20, blank=True)
+    backed_up = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    last_used_at = models.DateTimeField(null=True, blank=True)
+
+    def __str__(self):
+        return f"{self.name} ({self.account.email})"

@@ -196,3 +196,19 @@ CLAVIUM_MS_GRAPH = os.environ.get("CLAVIUM_MS_GRAPH", "https://graph.microsoft.c
 CLAVIUM_HIBP_API_KEY = os.environ.get("CLAVIUM_HIBP_API_KEY", "")
 # Requests per minute the key allows (10 on the smallest plan).
 CLAVIUM_HIBP_RPM = int(os.environ.get("CLAVIUM_HIBP_RPM", "10"))
+
+# Passkeys (WebAuthn). The relying-party id is the domain passkeys are
+# bound to: choose the final production domain before people register
+# passkeys, because a passkey made for one domain never works on another.
+from urllib.parse import urlparse as _urlparse  # noqa: E402
+
+CLAVIUM_WEBAUTHN_RP_ID = os.environ.get("CLAVIUM_WEBAUTHN_RP_ID") or (_urlparse(CLAVIUM_PUBLIC_URL).hostname or "localhost")
+CLAVIUM_WEBAUTHN_RP_NAME = os.environ.get("CLAVIUM_WEBAUTHN_RP_NAME", "Clavium")
+CLAVIUM_WEBAUTHN_EXTRA_ORIGINS = [o for o in os.environ.get("CLAVIUM_WEBAUTHN_EXTRA_ORIGINS", "").split(",") if o]
+# Android app: package and SHA-256 of its signing certificate(s), for
+# /.well-known/assetlinks.json and the android:apk-key-hash origin.
+CLAVIUM_ANDROID_PACKAGE = os.environ.get("CLAVIUM_ANDROID_PACKAGE", "com.clavium.app")
+CLAVIUM_ANDROID_CERT_SHA256 = [c for c in os.environ.get(
+    "CLAVIUM_ANDROID_CERT_SHA256",
+    "BF:2F:2B:BB:05:EF:4D:AE:EA:FE:3A:A1:5F:A4:14:53:D0:77:7A:0C:E9:D3:9F:FF:04:60:5E:02:57:C5:23:A1",
+).split(",") if c.strip()]

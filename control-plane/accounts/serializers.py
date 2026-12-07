@@ -45,3 +45,17 @@ class DeviceSerializer(serializers.ModelSerializer):
     def get_is_current(self, obj):
         current = self.context.get("current_device")
         return current is not None and obj.id == current.id
+
+
+class PasskeySignInSerializer(serializers.Serializer):
+    ceremony = serializers.CharField(max_length=64)
+    credential = serializers.JSONField()
+    client_device_id = serializers.CharField(max_length=64)
+    name = serializers.CharField(max_length=200)
+    platform = serializers.CharField(max_length=50, required=False, allow_blank=True, default="")
+    public_key = serializers.CharField(required=False, allow_blank=True, default="")
+
+    def validate_credential(self, v):
+        if not isinstance(v, dict):
+            raise serializers.ValidationError("credential must be an object")
+        return v
