@@ -45,6 +45,8 @@ url = "2.5"
 [target.'cfg(windows)'.dependencies]
 # Reads the organization's managed settings (Intune / Group Policy).
 winreg = "0.55"
+# Windows Hello vault unlock (KeyCredentialManager), same version Tauri uses.
+windows = { version = "0.62", features = ["Foundation", "Security_Credentials", "Security_Cryptography", "Storage_Streams"] }
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

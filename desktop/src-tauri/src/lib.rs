@@ -1,6 +1,8 @@
 mod bridge;
+mod browser_passkey;
 mod commands;
 mod guard;
+mod hello;
 mod managed;
 mod teams;
 mod state;
@@ -51,6 +53,12 @@ pub fn run() {
             guard::share_create,
             guard::breach_prefixes,
             guard::breach_apply,
+            hello::hello_status,
+            hello::hello_enable,
+            hello::hello_disable,
+            hello::vault_unlock_hello,
+            browser_passkey::passkey_browser_sign_in,
+            browser_passkey::passkey_browser_add,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

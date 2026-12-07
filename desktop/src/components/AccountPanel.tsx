@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 
 import { api, loadSession, login, logout, registerAccount, type AccountSession } from "../account";
 import { fingerprintOf } from "../teams";
+import { addPasskeyInBrowser, listPasskeys, removePasskey, signInWithPasskey, type PasskeyRow } from "../passkeys";
 import { emailNotAllowed, managed } from "../managed";
 import { forgetKeyringRevision } from "../sync";
 
@@ -101,6 +102,26 @@ export function LoggedOut({ onLoggedIn, submitLabel }: { onLoggedIn: (session: A
       <button type="submit" className="clv-btn clv-btn-primary" disabled={busy}>
         {busy ? "Working…" : submitLabel ?? (mode === "login" ? "Sign in and sync" : "Create account and sync")}
       </button>
+      {mode === "login" && (
+        <button
+          type="button"
+          className="clv-btn"
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true);
+            setError(null);
+            try {
+              onLoggedIn(await signInWithPasskey());
+            } catch (err) {
+              setError(err instanceof Error ? err.message : String(err));
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          Sign in with a passkey
+        </button>
+      )}
       {!policy.disable_account_creation && (
         <button type="button" className="clv-btn clv-btn-ghost" onClick={() => setMode(mode === "login" ? "register" : "login")}>
           {mode === "login" ? "Need an account? Create one" : "Already have an account? Sign in"}
@@ -141,11 +162,56 @@ function LoggedIn({ session, syncError, onLoggedOut }: { session: AccountSession
         </button>
       </div>
       <p className="faint">Signing out stops syncing. Your vault stays on this computer.</p>
+      <PasskeyList session={session} />
       {fingerprint && (
         <p className="faint">
           Your team vault key fingerprint: <code>{fingerprint}</code>. If a manager asks, read this out so they know your key is really yours.
         </p>
       )}
+    </div>
+  );
+}
+
+
+function PasskeyList({ session }: { session: AccountSession }) {
+  const [rows, setRows] = useState<PasskeyRow[] | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const load = () =>
+    listPasskeys(session)
+      .then(setRows)
+      .catch(() => setRows([]));
+  useEffect(() => {
+    load();
+  }, [session.token]);
+  return (
+    <div className="passkey-list">
+      <h3>Passkeys</h3>
+      <p className="faint">Sign in to your Clavium account with Windows Hello, a security key or your phone, instead of the account password. Passkeys only work on Clavium itself, so a fake site cannot use them.</p>
+      {rows?.map((p) => (
+        <div key={p.id} className="team-member">
+          <div className="team-member-who">
+            <div>{p.name}</div>
+            <div className="faint team-member-sub">
+              {p.synced ? "synced by your passkey provider" : "on one device or security key"}
+              {p.last_used_at ? ` · last used ${new Date(p.last_used_at).toLocaleDateString()}` : ""}
+            </div>
+          </div>
+          <button className="clv-btn clv-btn-ghost clv-btn-sm" onClick={() => removePasskey(session, p.id).then(load)}>
+            Remove
+          </button>
+        </div>
+      ))}
+      <button
+        className="clv-btn clv-btn-sm"
+        onClick={async () => {
+          await addPasskeyInBrowser(session);
+          setNote("Finish in the browser window that opened, then come back here.");
+          setTimeout(load, 15000);
+        }}
+      >
+        Add a passkey
+      </button>
+      {note && <p className="faint">{note}</p>}
     </div>
   );
 }

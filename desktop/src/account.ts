@@ -32,7 +32,7 @@ export interface SnapshotMeta {
   created_at: string;
 }
 
-function getOrCreateClientDeviceId(): string {
+export function getOrCreateClientDeviceId(): string {
   let id = localStorage.getItem(STORAGE_KEYS.clientDeviceId);
   if (!id) {
     id = crypto.randomUUID();
@@ -118,6 +118,18 @@ export async function login(email: string, password: string): Promise<AccountSes
       platform: navigator.platform || "desktop",
     }),
   });
+  const session: AccountSession = {
+    token: data.token,
+    email: data.account.email,
+    serverDeviceId: data.device_id,
+    accountId: data.account.id,
+  };
+  saveSession(session);
+  return session;
+}
+
+/** Finish a sign-in from the server's device-registration answer. */
+export function sessionFromSignIn(data: any): AccountSession {
   const session: AccountSession = {
     token: data.token,
     email: data.account.email,

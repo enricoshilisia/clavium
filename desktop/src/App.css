@@ -677,3 +677,5 @@
 .breach-actions { display: flex; gap: 10px; align-items: flex-start; margin: 8px 0 4px; font-size: 12px; }
 .breach-list { margin: 6px 0; padding-left: 18px; }
 .health-note { font-size: 12px; padding: 4px 0; }
+.passkey-list { margin-top: 16px; }
+.passkey-list h3 { margin-bottom: 4px; }

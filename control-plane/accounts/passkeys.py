@@ -11,11 +11,15 @@ challenge, Clavium's relying-party id and the allowed origins:
 """
 
 import base64
+import hashlib
+import hmac
+import re
 import secrets
 
 from django.conf import settings
 from django.core.cache import cache
 from django.http import JsonResponse
+from django.shortcuts import render
 from django.utils import timezone
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
@@ -235,7 +239,103 @@ class LoginView(APIView):
             email_verification.send(account, request)
             return Response({"code": "email_not_verified", "detail": f"Verify your email address before signing in. We sent a code to {account.email}."}, status=403)
         AuditLogEntry.record(organization=None, actor=account, action="passkey.signed_in", obj=p, name=p.name)
-        return issue_device_token(account, d)
+        response = issue_device_token(account, d)
+        challenge = str(request.data.get("handoff_challenge", ""))
+        if response.status_code == 201 and challenge:
+            # Browser sign-in for a desktop app: the token goes to the app
+            # only, in exchange for the code plus the app's secret verifier.
+            code = secrets.token_urlsafe(32)
+            cache.set(f"passkey-handoff:{code}", {"challenge": challenge, "payload": response.data}, HANDOFF_TTL)
+            return Response({"handoff_code": code}, status=201)
+        return response
+
+
+HANDOFF_TTL = 120
+LOOPBACK = re.compile(r"^http://(127\.0\.0\.1|localhost|\[::1\]):\d{2,5}/[A-Za-z0-9/_-]*$")
+
+
+def _s256(verifier: str) -> str:
+    return base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
+
+
+class HandoffView(APIView):
+    """The desktop app swaps the one-time code from the browser for its
+    device token, proving with its verifier that it started the sign-in."""
+
+    permission_classes = [AllowAny]
+    throttle_scope = "auth"
+
+    def post(self, request):
+        code = str(request.data.get("code", ""))
+        verifier = str(request.data.get("verifier", ""))
+        data = cache.get(f"passkey-handoff:{code}") if code else None
+        cache.delete(f"passkey-handoff:{code}")
+        if not data or len(verifier) < 32 or not hmac.compare_digest(_s256(verifier), data["challenge"]):
+            return Response({"detail": "This sign-in expired. Try again."}, status=400)
+        return Response(data["payload"], status=201)
+
+
+class TicketView(APIView):
+    """Signed in on the desktop: a 5-minute ticket that lets the browser
+    page add a passkey to this account."""
+
+    def post(self, request):
+        ticket = secrets.token_urlsafe(32)
+        cache.set(f"passkey-ticket:{ticket}", str(request.user.id), CEREMONY_TTL)
+        return Response({"ticket": ticket})
+
+
+def _ticket_account(request):
+    from .models import Account
+
+    ticket = str(request.data.get("ticket", ""))
+    account_id = cache.get(f"passkey-ticket:{ticket}") if ticket else None
+    return Account.objects.filter(id=account_id, is_active=True).first() if account_id else None
+
+
+class TicketRegisterOptionsView(APIView):
+    permission_classes = [AllowAny]
+    authentication_classes = []
+    throttle_scope = "auth"
+
+    def post(self, request):
+        account = _ticket_account(request)
+        if account is None:
+            return Response({"detail": "This link expired. Start again from the Clavium app."}, status=400)
+        request.user = account
+        return RegisterOptionsView().post(request)
+
+
+class TicketRegisterView(APIView):
+    permission_classes = [AllowAny]
+    authentication_classes = []
+    throttle_scope = "auth"
+
+    def post(self, request):
+        account = _ticket_account(request)
+        if account is None:
+            return Response({"detail": "This link expired. Start again from the Clavium app."}, status=400)
+        cache.delete(f"passkey-ticket:{request.data.get('ticket')}")
+        request.user = account
+        return RegisterView().post(request)
+
+
+def passkey_page(request):
+    """The browser page desktop apps open to use a passkey on Clavium's
+    own domain (sign in, or add a passkey)."""
+    mode = request.GET.get("mode", "signin")
+    redirect = request.GET.get("redirect", "")
+    if mode not in ("signin", "add") or (redirect and not LOOPBACK.match(redirect)):
+        return render(request, "accounts/passkey.html", {"error": "This link is not valid. Start again from the Clavium app."}, status=400)
+    nonce = secrets.token_urlsafe(16)
+    resp = render(request, "accounts/passkey.html", {"mode": mode, "nonce": nonce})
+    resp["Content-Security-Policy"] = (
+        f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; connect-src 'self'; "
+        "base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    )
+    resp["Referrer-Policy"] = "no-referrer"
+    resp["Cache-Control"] = "no-store"
+    return resp
 
 
 def assetlinks(request):

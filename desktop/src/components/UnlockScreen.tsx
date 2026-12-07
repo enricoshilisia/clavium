@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { getKeyring, type AccountSession } from "../account";
 import { defaultVaultPath, errorMessage, vaultCreate, vaultExists, vaultListRecords, vaultRestoreFromKeyring, vaultUnlock } from "../api";
 import { pull, unlockInfo } from "../sync";
+import { helloStatus, vaultUnlockHello } from "../passkeys";
 import { LoggedOut } from "./AccountPanel";
 import type { VaultRecord } from "../types";
 import logo from "../assets/clavium-logo.png";
@@ -27,13 +28,31 @@ export default function UnlockScreen({ onUnlocked }: Props) {
   const [restoring, setRestoring] = useState(false);
   const [restoreSession, setRestoreSession] = useState<AccountSession | null>(null);
 
+  const [hello, setHello] = useState(false);
+
   useEffect(() => {
     (async () => {
       const resolved = await defaultVaultPath();
       setPath(resolved);
-      setExists(await vaultExists(resolved));
+      const ex = await vaultExists(resolved);
+      setExists(ex);
+      if (ex) setHello((await helloStatus(resolved).catch(() => ({ available: false, enabled: false }))).enabled);
     })();
   }, []);
+
+  async function handleHello() {
+    if (!path) return;
+    setError(null);
+    setBusy(true);
+    try {
+      onUnlocked(await vaultUnlockHello(path));
+    } catch (err) {
+      const m = errorMessage(err);
+      if (m !== "cancelled") setError(m);
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function handleUnlock(e: React.FormEvent) {
     e.preventDefault();
@@ -192,6 +211,11 @@ export default function UnlockScreen({ onUnlocked }: Props) {
           <button type="submit" className="clv-btn clv-btn-primary" disabled={busy || !password}>
             {busy ? "Working…" : exists ? "Unlock" : "Create vault"}
           </button>
+          {exists && hello && (
+            <button type="button" className="clv-btn" onClick={handleHello} disabled={busy}>
+              Unlock with Windows Hello
+            </button>
+          )}
         </form>
 
         <button className="clv-btn clv-btn-ghost" onClick={() => setRestoring(true)}>

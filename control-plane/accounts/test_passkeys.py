@@ -73,7 +73,7 @@ class SoftAuthenticator:
 
 
 @override_settings(SECURE_SSL_REDIRECT=False, CLAVIUM_WEBAUTHN_RP_ID=RP, CLAVIUM_ANDROID_CERT_SHA256=[CERT], CLAVIUM_EMAIL_VERIFICATION="off")
-class PasskeyTests(TestCase):
+class PasskeyBase(TestCase):
     def setUp(self):
         cache.clear()
         self.acct = Account.objects.create_user("me@example.com", "account password 1")
@@ -94,6 +94,10 @@ class PasskeyTests(TestCase):
             "ceremony": o["ceremony"], "credential": auth.get(o["options"], **kw), "client_device_id": device, "name": "Pixel", "platform": "android",
         }, format="json")
 
+
+
+@override_settings(SECURE_SSL_REDIRECT=False, CLAVIUM_WEBAUTHN_RP_ID=RP, CLAVIUM_ANDROID_CERT_SHA256=[CERT], CLAVIUM_EMAIL_VERIFICATION="off")
+class PasskeyTests(PasskeyBase):
     def test_register_then_sign_in_issues_a_device_token(self):
         auth, r = self.register()
         self.assertEqual(r.status_code, 201, r.content)
@@ -174,3 +178,49 @@ class PasskeyTests(TestCase):
         pk = AccountPasskey.objects.get()
         self.assertEqual(c.delete(f"/api/accounts/passkeys/{pk.id}/").status_code, 404)
         self.assertEqual(c.get("/api/accounts/passkeys/").json(), [])
+
+
+@override_settings(SECURE_SSL_REDIRECT=False, CLAVIUM_WEBAUTHN_RP_ID=RP, CLAVIUM_ANDROID_CERT_SHA256=[CERT], CLAVIUM_EMAIL_VERIFICATION="off")
+class BrowserHandoffTests(PasskeyBase):
+    def test_desktop_signs_in_through_the_browser_with_a_one_time_code(self):
+        import hashlib as _h
+
+        auth, _ = self.register()
+        verifier = b64u(os.urandom(32))
+        challenge = b64u(_h.sha256(verifier.encode()).digest())
+        o = self.anon.post("/api/accounts/passkeys/login/options/").json()
+        r = self.anon.post("/api/accounts/passkeys/login/", {
+            "ceremony": o["ceremony"], "credential": auth.get(o["options"]), "handoff_challenge": challenge,
+            "client_device_id": "desktop-1", "name": "Clavium Desktop", "platform": "windows",
+        }, format="json")
+        self.assertEqual(r.status_code, 201, r.content)
+        self.assertNotIn("token", r.json(), "the browser never sees the token")
+        code = r.json()["handoff_code"]
+        self.assertEqual(self.anon.post("/api/accounts/passkeys/handoff/", {"code": code, "verifier": b64u(os.urandom(32))}, format="json").status_code, 400)
+        # The failed attempt burned the code: start again.
+        o = self.anon.post("/api/accounts/passkeys/login/options/").json()
+        code = self.anon.post("/api/accounts/passkeys/login/", {
+            "ceremony": o["ceremony"], "credential": auth.get(o["options"]), "handoff_challenge": challenge,
+            "client_device_id": "desktop-1", "name": "Clavium Desktop",
+        }, format="json").json()["handoff_code"]
+        ok = self.anon.post("/api/accounts/passkeys/handoff/", {"code": code, "verifier": verifier}, format="json")
+        self.assertEqual(ok.status_code, 201)
+        self.assertIsNotNone(DeviceToken.authenticate(ok.json()["token"]))
+        self.assertEqual(self.anon.post("/api/accounts/passkeys/handoff/", {"code": code, "verifier": verifier}, format="json").status_code, 400)
+
+    def test_adding_a_passkey_from_the_browser_needs_a_ticket(self):
+        ticket = self.me.post("/api/accounts/passkeys/ticket/").json()["ticket"]
+        auth = SoftAuthenticator()
+        o = self.anon.post("/api/accounts/passkeys/ticket/options/", {"ticket": ticket}, format="json").json()
+        r = self.anon.post("/api/accounts/passkeys/ticket/register/", {"ticket": ticket, "ceremony": o["ceremony"], "credential": auth.create(o["options"]), "name": "YubiKey"}, format="json")
+        self.assertEqual(r.status_code, 201, r.content)
+        self.assertEqual(AccountPasskey.objects.get().name, "YubiKey")
+        self.assertEqual(self.anon.post("/api/accounts/passkeys/ticket/options/", {"ticket": ticket}, format="json").status_code, 400, "single use")
+        self.assertEqual(self.anon.post("/api/accounts/passkeys/ticket/options/", {"ticket": "guess"}, format="json").status_code, 400)
+
+    def test_the_page_only_returns_to_this_computer(self):
+        ok = self.anon.get("/passkey?mode=signin&redirect=http://127.0.0.1:53211/cb")
+        self.assertEqual(ok.status_code, 200)
+        self.assertIn("script-src 'nonce-", ok["Content-Security-Policy"])
+        self.assertEqual(self.anon.get("/passkey?mode=signin&redirect=https://evil.example/cb").status_code, 400)
+        self.assertEqual(self.anon.get("/passkey?mode=other").status_code, 400)

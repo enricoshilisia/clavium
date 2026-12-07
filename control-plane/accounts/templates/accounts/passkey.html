@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Clavium passkey</title>
+<style nonce="{{ nonce }}">
+  body { margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center; background:#060E1C; color:#E9EDF5;
+         font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; padding:16px; box-sizing:border-box; }
+  .card { background:#102244; border:1px solid rgba(154,182,224,.16); border-radius:14px; padding:28px; max-width:420px; width:100%; }
+  .brand { font-weight:700; font-size:18px; margin-bottom:18px; } .brand span { color:#C9A227; }
+  h1 { font-size:20px; margin:0 0 8px; } p { color:#9FB0C9; margin:0 0 18px; }
+  button { width:100%; background:#3D74C4; color:#fff; border:0; border-radius:8px; padding:12px; font:inherit; font-weight:600; cursor:pointer; }
+  button:disabled { opacity:.6; }
+  .ok { color:#3FAE6B; } .bad { color:#ffb3b1; }
+  .hidden { display:none; }
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="brand">Clavi<span>um</span></div>
+  {% if error %}
+    <h1 class="bad">Link not valid</h1><p>{{ error }}</p>
+  {% else %}
+  <h1 id="title">{% if mode == "add" %}Add a passkey{% else %}Sign in with a passkey{% endif %}</h1>
+  <p id="text">{% if mode == "add" %}Create a passkey for your Clavium account. Your device will ask for your fingerprint, face, PIN or security key.{% else %}Use your passkey to sign in to the Clavium app. You can use this computer, a security key, or your phone.{% endif %}</p>
+  <button id="go">Continue</button>
+  {% endif %}
+</div>
+{% if not error %}
+<script nonce="{{ nonce }}">
+(() => {
+  const MODE = "{{ mode }}";
+  const q = new URLSearchParams(location.search);
+  const $ = (id) => document.getElementById(id);
+  const b2u = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  const u2b = (s) => { s = s.replace(/-/g, "+").replace(/_/g, "/"); while (s.length % 4) s += "="; return Uint8Array.from(atob(s), (c) => c.charCodeAt(0)); };
+  function done(title, text, good) {
+    $("title").textContent = title; $("title").className = good ? "ok" : "bad"; $("text").textContent = text; $("go").classList.add("hidden");
+  }
+  async function post(path, body) {
+    const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), cache: "no-store" });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(data.detail || "Something went wrong (" + r.status + ").");
+    return data;
+  }
+  function credJSON(c) {
+    const out = { id: c.id, rawId: b2u(c.rawId), type: c.type, response: {}, clientExtensionResults: c.getClientExtensionResults ? c.getClientExtensionResults() : {} };
+    const r = c.response;
+    out.response.clientDataJSON = b2u(r.clientDataJSON);
+    if (r.attestationObject) { out.response.attestationObject = b2u(r.attestationObject); if (r.getTransports) out.response.transports = r.getTransports(); }
+    if (r.authenticatorData) out.response.authenticatorData = b2u(r.authenticatorData);
+    if (r.signature) out.response.signature = b2u(r.signature);
+    if (r.userHandle) out.response.userHandle = b2u(r.userHandle);
+    return out;
+  }
+  async function signIn() {
+    const o = await post("/api/accounts/passkeys/login/options/", {});
+    const opts = JSON.parse(o.options);
+    opts.challenge = u2b(opts.challenge);
+    (opts.allowCredentials || []).forEach((c) => (c.id = u2b(c.id)));
+    const cred = await navigator.credentials.get({ publicKey: opts });
+    const r = await post("/api/accounts/passkeys/login/", {
+      ceremony: o.ceremony, credential: credJSON(cred), handoff_challenge: q.get("challenge"),
+      client_device_id: q.get("device"), name: q.get("name") || "Clavium Desktop", platform: q.get("platform") || "",
+    });
+    const back = new URL(q.get("redirect"));
+    back.searchParams.set("code", r.handoff_code);
+    back.searchParams.set("state", q.get("state"));
+    done("Signed in", "You can go back to the Clavium app and close this tab.", true);
+    location.replace(back.toString());
+  }
+  async function add() {
+    const t = q.get("ticket");
+    const o = await post("/api/accounts/passkeys/ticket/options/", { ticket: t });
+    const opts = JSON.parse(o.options);
+    opts.challenge = u2b(opts.challenge);
+    opts.user.id = u2b(opts.user.id);
+    (opts.excludeCredentials || []).forEach((c) => (c.id = u2b(c.id)));
+    const cred = await navigator.credentials.create({ publicKey: opts });
+    await post("/api/accounts/passkeys/ticket/register/", { ticket: t, ceremony: o.ceremony, credential: credJSON(cred), name: q.get("name") || "Passkey" });
+    done("Passkey added", "You can now sign in to Clavium with it. Go back to the Clavium app and close this tab.", true);
+  }
+  $("go").onclick = async () => {
+    $("go").disabled = true;
+    try {
+      if (!window.PublicKeyCredential) throw new Error("This browser does not support passkeys. Try Chrome, Edge or Firefox.");
+      await (MODE === "add" ? add() : signIn());
+    } catch (e) {
+      const cancelled = e && (e.name === "NotAllowedError" || e.name === "AbortError");
+      done(cancelled ? "Cancelled" : "That did not work", cancelled ? "No passkey was used. Close this tab and start again from the Clavium app." : (e.message || String(e)), false);
+    }
+  };
+})();
+</script>
+{% endif %}
+</body>
+</html>

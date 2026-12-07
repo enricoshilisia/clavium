@@ -12,6 +12,7 @@ import {
   setEmailBreachCheck,
   type EmailBreaches,
 } from "../breach";
+import { helloDisable, helloEnable, helloStatus, type HelloStatus } from "../passkeys";
 import { unlockInfo } from "../sync";
 import type { HealthReport, VaultRecord } from "../types";
 
@@ -34,6 +35,29 @@ export default function SecurityPanel({ records, onClose, onOpen, onChanged, min
   useEffect(() => {
     vaultHealth().then(setHealth).catch((e) => setError(errorMessage(e)));
   }, [records]);
+
+  // ---- Windows Hello ----
+  const [hello, setHello] = useState<HelloStatus | null>(null);
+  const [helloBusy, setHelloBusy] = useState(false);
+  useEffect(() => {
+    helloStatus().then(setHello).catch(() => setHello(null));
+  }, []);
+  async function toggleHello() {
+    if (!hello) return;
+    setHelloBusy(true);
+    setError(null);
+    try {
+      if (hello.enabled) await helloDisable();
+      else await helloEnable();
+      setHello(await helloStatus());
+      onChanged();
+    } catch (e) {
+      const m = errorMessage(e);
+      if (m !== "cancelled") setError(m);
+    } finally {
+      setHelloBusy(false);
+    }
+  }
 
   // ---- breaches ----
   const [, rerender] = useState(0);
@@ -193,6 +217,19 @@ export default function SecurityPanel({ records, onClose, onOpen, onChanged, min
             ) : (
               <p className="faint">Your organization checks this address every week.</p>
             )}
+          </>
+        )}
+
+        {hello?.available && (
+          <>
+            <h3>Windows Hello</h3>
+            <p className="faint">
+              Unlock with your fingerprint, face or Windows PIN instead of typing the master password. The key stays in this PC's security chip; your master
+              password still works and is needed on new devices.
+            </p>
+            <button className="clv-btn clv-btn-sm" onClick={toggleHello} disabled={helloBusy}>
+              {helloBusy ? "Waiting for Windows Hello…" : hello.enabled ? "Turn off Windows Hello unlock" : "Turn on Windows Hello unlock"}
+            </button>
           </>
         )}
 
