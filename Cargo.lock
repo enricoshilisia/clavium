@@ -689,6 +689,7 @@ dependencies = [
  "tiny_http",
  "url",
  "uuid",
+ "windows",
  "winreg 0.55.0",
  "zeroize",
 ]
